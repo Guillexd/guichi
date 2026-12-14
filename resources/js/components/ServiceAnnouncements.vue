@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ref, watch, nextTick } from "vue";
-import { BellRing, ChefHat, CheckCheck, Receipt, Volume2, X, Pencil } from "lucide-vue-next";
+import { BellRing, CalendarClock, ChefHat, CheckCheck, Receipt, Volume2, X, Pencil } from "lucide-vue-next";
 import { vServicePulse } from "../shared/servicePulse";
-type Kind = "new" | "edited" | "ready" | "served" | "bill";
+type Kind = "new" | "edited" | "ready" | "served" | "bill" | "salary";
 const props = defineProps<{
     items: { stamp: number; label: string; detail: string; kind: Kind }[];
     sound?: boolean;
 }>();
 const emit = defineEmits<{ dismiss: [id: number]; "enable-sound": [] }>();
-const icons = { new: ChefHat, edited: Pencil, ready: BellRing, served: CheckCheck, bill: Receipt };
+const icons = { new: ChefHat, edited: Pencil, ready: BellRing, served: CheckCheck, bill: Receipt, salary: CalendarClock };
 const feed = ref<HTMLElement | null>(null);
 watch(
     () => props.items[0]?.stamp,
@@ -44,11 +44,11 @@ watch(
                     <i class="call-radar" />
                 </span>
                 <div>
-                    <small>Aviso de servicio</small>
+                    <small>{{ alert.kind === 'salary' ? 'Equipo' : 'Aviso de servicio' }}</small>
                     <strong>{{ alert.label }}</strong>
                     <span>{{ alert.detail }}</span>
                     <button
-                        v-if="!sound"
+                        v-if="!sound && alert.kind !== 'salary'"
                         type="button"
                         class="call-sound"
                         aria-label="Activar sonido de avisos"

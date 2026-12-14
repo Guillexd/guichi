@@ -52,13 +52,12 @@ const columns = [
 ];
 const visible = computed(() =>
     state.tickets.filter(
-        (t) => filter.value === "Todas" || t.cook_id === user.id,
+        (t) => filter.value === "Todas" || t.cook_id === user.id || (t.status === "preparando" && !t.cook_id),
     ),
 );
 </script>
 <template>
     <section>
-        <p class="eyebrow section-tag"><span /> Pase de cocina</p>
         <div class="page-title">
             <div>
                 <h1>Comandas<span>.</span></h1>
@@ -157,11 +156,11 @@ const visible = computed(() =>
                             {{ t.cook || "Sin asignar" }} · Mesero:
                             {{ t.waiter }}</small
                         ><Button
-                            v-if="status === 'pendiente'"
+                             v-if="status === 'pendiente' || (status === 'preparando' && !t.cook_id)"
                             :disabled="busy"
                             class="w-full"
                             @click="move(t, 'preparando')"
-                            ><Hand />Tomar comanda</Button
+                             ><Hand />{{ status === 'pendiente' ? 'Tomar comanda' : 'Continuar preparación' }}</Button
                         ><Button
                             v-else-if="
                                 status === 'preparando' && t.cook_id === user.id

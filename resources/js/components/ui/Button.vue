@@ -11,15 +11,15 @@ const props = defineProps({
     class: String,
 });
 const variants = cva(
-    "inline-flex items-center justify-center gap-2 rounded-lg font-semibold text-sm transition-all disabled:opacity-45 disabled:pointer-events-none focus-visible:ring-3 focus-visible:ring-sky-400 [&_svg]:size-4",
+    "inline-flex items-center justify-center gap-2 rounded-(--radius-control) text-sm font-semibold disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
     {
         variants: {
             variant: {
-                default: "bg-[#175880] text-white hover:bg-[#123d64]",
+                default: "bg-(--terra) text-white enabled:hover:bg-(--accent-hover)",
                 outline:
-                    "border border-slate-300 bg-white text-slate-700 hover:bg-sky-50",
-                ghost: "text-slate-600 hover:bg-slate-100",
-                destructive: "bg-[#a94431] text-white",
+                    "border border-(--border-strong) bg-(--surface) text-(--ink) enabled:hover:bg-(--surface-quiet)",
+                ghost: "text-(--ink) enabled:hover:bg-(--accent-soft)",
+                destructive: "bg-(--danger) text-white enabled:hover:brightness-90",
             },
             size: {
                 default: "min-h-10 px-4 py-2",

@@ -1,6 +1,6 @@
 export function actionFor(ticket, target, actor) {
     if (
-        ticket.status === "pendiente" &&
+        ["pendiente", "preparando"].includes(ticket.status) &&
         target === "preparando" &&
         !ticket.cook_id
     )

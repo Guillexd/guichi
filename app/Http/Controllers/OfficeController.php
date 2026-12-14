@@ -4,13 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\CashRegister;
+use App\Services\Payroll;
+use App\Services\StaffAccounts;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class OfficeController extends Controller
 {
-    public function __construct(private CashRegister $register) {}
+    public function __construct(private CashRegister $register, private Payroll $payroll) {}
 
     public function openShift(Request $request): array
     {
@@ -73,11 +76,17 @@ class OfficeController extends Controller
     public function staff(): array
     {
         $terms = DB::table('salary_terms')->get()->keyBy('user_id');
-        $employees = User::with('roles')->orderBy('name')->get()->map(fn (User $user) => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'role' => $user->getRoleNames()->first(), 'terms' => $terms->get($user->id)]);
+        $employees = User::with('roles')->orderBy('name')->get()->map(fn (User $user) => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'role' => $user->getRoleNames()->first(), 'status' => $user->status, 'archived_on' => $user->archived_on, 'terms' => $terms->get($user->id)]);
         $leaves = DB::table('time_off as t')->join('users as u', 't.user_id', '=', 'u.id')->orderByDesc('t.starts_at')->limit(100)->get(['t.*', 'u.name']);
-        $payments = DB::table('cash_entries as c')->join('users as u', 'c.employee_id', '=', 'u.id')->latest('c.id')->limit(100)->get(['c.*', 'u.name']);
 
-        return compact('employees', 'leaves', 'payments') + ['register' => $this->register->summary()];
+        return compact('employees', 'leaves') + ['register' => $this->register->summary(), 'payrollRevision' => $this->payroll->latestPaymentId()];
+    }
+
+    public function salaryHistory(Request $request): array
+    {
+        $data = $request->validate(['employee_id' => 'sometimes|integer|exists:users,id', 'page' => 'sometimes|integer|between:1,1000000']);
+
+        return $this->payroll->history(isset($data['employee_id']) ? (int) $data['employee_id'] : null, (int) ($data['page'] ?? 1));
     }
 
     public function employee(Request $request): array
@@ -92,11 +101,33 @@ class OfficeController extends Controller
         });
     }
 
+    public function updateEmployee(Request $request, User $employee, StaffAccounts $accounts): array
+    {
+        $data = $request->validate([
+            'name' => 'required|string|max:100',
+            'email' => ['required', 'email', 'max:190', Rule::unique('users')->ignore($employee)],
+            'password' => 'nullable|string|min:12|max:72',
+            'role' => ['required', Rule::in(StaffAccounts::ROLES)],
+        ]);
+        $accounts->update($employee, $request->user()->id, $data);
+
+        return ['ok' => true];
+    }
+
+    public function employeeStatus(Request $request, User $employee, StaffAccounts $accounts): array
+    {
+        $data = $request->validate(['status' => 'required|in:active,suspended,archived']);
+        $accounts->changeStatus($employee, $request->user()->id, $data['status']);
+
+        return ['ok' => true];
+    }
+
     public function terms(Request $request, User $employee): array
     {
         $data = $request->validate(['amount' => 'required|integer|between:1,100000000', 'frequency' => 'required|in:diario,semanal,quincenal,mensual', 'due_on' => 'required|date_format:Y-m-d']);
         DB::transaction(function () use ($employee, $data) {
-            User::lockForUpdate()->findOrFail($employee->id);
+            $user = User::lockForUpdate()->findOrFail($employee->id);
+            abort_if($user->status === 'archived' && $data['due_on'] > $user->archived_on, 409, 'Solo puedes programar un pago final con fecha hasta el día de la baja.');
             abort_if(DB::table('cash_entries')->where('employee_id', $employee->id)->where('pay_date', '>=', $data['due_on'])->exists(), 409, 'La fecha debe ser posterior al último período pagado.');
             DB::table('salary_terms')->updateOrInsert(['user_id' => $employee->id], $data);
         });
@@ -104,23 +135,21 @@ class OfficeController extends Controller
         return ['ok' => true];
     }
 
+    public function payPreview(User $employee): array
+    {
+        return $this->payroll->preview($employee);
+    }
+
     public function pay(Request $request, User $employee): array
     {
-        $data = $request->validate(['due_on' => 'required|date_format:Y-m-d', 'amount' => 'required|integer|min:1'] + CashRegister::paymentRules());
-        DB::transaction(function () use ($employee, $data, $request) {
-            User::lockForUpdate()->findOrFail($employee->id);
-            $terms = DB::table('salary_terms')->where('user_id', $employee->id)->lockForUpdate()->first();
-            abort_unless($terms && $terms->due_on === $data['due_on'] && $terms->amount === (int) $data['amount'], 409, 'Las condiciones cambiaron o ya se pagó el período.');
-            $due = CarbonImmutable::parse($terms->due_on);
-            abort_if($due->isAfter(today()), 422, 'Todavía no vence este pago.');
-            $next = match ($terms->frequency) {
-                'diario' => $due->addDay(), 'semanal' => $due->addWeek(), 'quincenal' => $due->addDays(15), 'mensual' => $due->addMonthNoOverflow(),
-            };
-            $this->register->record($data['shift_id'], ['kind' => 'sueldo', 'amount' => -$terms->amount, 'description' => "Sueldo {$terms->frequency} · {$employee->name}", 'employee_id' => $employee->id, 'pay_date' => $terms->due_on, 'user_id' => $request->user()->id], $data['payments']);
-            DB::table('salary_terms')->where('user_id', $employee->id)->update(['due_on' => $next->toDateString()]);
-        }, 3);
+        $data = $request->validate([
+            'due_on' => 'required|date_format:Y-m-d',
+            'amount' => 'required|integer|between:1,100000000',
+            'discount_amount' => 'sometimes|integer|between:0,100000000',
+            'adjustment' => 'missing',
+        ] + CashRegister::paymentRules(allowEmpty: true));
 
-        return ['ok' => true];
+        return $this->payroll->pay($employee, $request->user()->id, $data['shift_id'], $data['due_on'], $data['amount'], $data['payments'], $data['discount_amount'] ?? 0);
     }
 
     public function leave(Request $request, User $employee): array
@@ -128,7 +157,8 @@ class OfficeController extends Controller
         $data = $request->validate(['starts_at' => 'required|date', 'ends_at' => 'required|date|after:starts_at', 'reason' => 'required|string|max:140']);
 
         return DB::transaction(function () use ($data, $employee, $request) {
-            User::lockForUpdate()->findOrFail($employee->id);
+            $user = User::lockForUpdate()->findOrFail($employee->id);
+            abort_if($user->status === 'archived', 409, 'La cuenta está dada de baja.');
             foreach (['starts_at', 'ends_at'] as $key) {
                 $data[$key] = CarbonImmutable::parse($data[$key])->toDateTimeString();
             }

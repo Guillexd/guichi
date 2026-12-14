@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -38,9 +39,11 @@ class DiningRoom
             }
             $other = DB::table('restaurant_tables')->lockForUpdate()->find($table);
             abort_unless($other && $other->visit_id === $expectedVisit, 409, 'La ocupación cambió. Revisa el salón.');
+            $this->identifySingleTableTickets($visit);
             if ($expectedVisit === null) {
                 DB::table('restaurant_tables')->where('id', $table)->update(['visit_id' => $visit]);
             } else {
+                $this->identifySingleTableTickets($expectedVisit);
                 DB::table('restaurant_tables')->where('visit_id', $expectedVisit)->update(['visit_id' => $visit]);
                 DB::table('tickets')->where('visit_id', $expectedVisit)->update(['visit_id' => $visit]);
                 DB::table('visit_installments')->where('visit_id', $expectedVisit)->update(['visit_id' => $visit]);
@@ -49,10 +52,58 @@ class DiningRoom
         }, 3);
     }
 
-    /** Replace the pending ticket and book only the ingredient difference, atomically. */
-    public function writeTicket(int $visit, int $waiter, array $items, string $note, ?int $ticket = null, ?int $version = null): int
+    private function identifySingleTableTickets(int $visit): void
     {
-        return DB::transaction(function () use ($visit, $waiter, $items, $note, $ticket, $version) {
+        $tables = DB::table('restaurant_tables')->where('visit_id', $visit)->limit(2)->pluck('id');
+        if ($tables->count() === 1) {
+            DB::table('tickets')->where('visit_id', $visit)->whereNull('table_id')->update(['table_id' => $tables->first()]);
+        }
+    }
+
+    /**
+     * @param  list<int>  $group
+     * @param  list<array{id: int, version: int, move: bool}>  $assignments
+     * @return array{visit_id: ?int}
+     */
+    public function split(int $visit, int $table, int $actor, array $group, array $assignments): array
+    {
+        return DB::transaction(function () use ($visit, $table, $actor, $group, $assignments) {
+            $this->lockVisit($visit);
+            $tables = DB::table('restaurant_tables')->where('visit_id', $visit)->orderBy('id')->lockForUpdate()->pluck('id');
+            $expected = collect($group)->map(fn ($id) => (int) $id)->sort()->values();
+            abort_unless($tables->count() > 1 && $tables->contains($table) && $tables->all() === $expected->all(), 409, 'El grupo cambió. Revisa las mesas antes de separarlas.');
+            abort_if(DB::table('visit_installments')->where('visit_id', $visit)->exists(), 409, 'La cuenta ya tiene abonos. No se puede separar sin repartir esos pagos.');
+
+            $tickets = DB::table('tickets')->where('visit_id', $visit)->orderBy('id')->lockForUpdate()->get();
+            $choices = collect($assignments)->keyBy('id');
+            abort_unless($choices->count() === $tickets->count() && $tickets->every(fn ($ticket) => (int) ($choices->get($ticket->id)['version'] ?? 0) === (int) $ticket->version), 409, 'Las comandas cambiaron. Revisa cuáles deben moverse.');
+            $new = null;
+            if ($choices->contains(fn ($choice) => (bool) $choice['move'])) {
+                $new = DB::table('visits')->insertGetId(['waiter_id' => $actor, 'opened_at' => now()]);
+            }
+            $remaining = $tables->reject(fn ($id) => (int) $id === $table);
+            foreach ($tickets as $ticket) {
+                $move = (bool) $choices[$ticket->id]['move'];
+                $destination = $move ? $table : ($remaining->count() === 1 ? $remaining->first() : ($remaining->contains($ticket->table_id) ? $ticket->table_id : null));
+                if ($move || $destination !== $ticket->table_id) {
+                    DB::table('tickets')->where('id', $ticket->id)->update([
+                        'visit_id' => $move ? $new : $visit,
+                        'table_id' => $destination,
+                        'version' => $ticket->version + 1,
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+            DB::table('restaurant_tables')->where('id', $table)->update(['visit_id' => $new, 'last_paid_at' => null]);
+
+            return ['visit_id' => $new];
+        }, 3);
+    }
+
+    /** Replace the pending ticket and book only the ingredient difference, atomically. */
+    public function writeTicket(int $visit, int $waiter, array $items, string $note, ?int $ticket = null, ?int $version = null, ?int $table = null): int
+    {
+        return DB::transaction(function () use ($visit, $waiter, $items, $note, $ticket, $version, $table) {
             $this->lockVisit($visit);
             $old = collect();
             if ($ticket !== null) {
@@ -60,21 +111,37 @@ class DiningRoom
                 abort_unless($current && $current->visit_id === $visit && $current->status === 'pendiente' && $current->version === $version, 409, 'La comanda cambió o ya está en cocina. Revisa la última versión.');
                 $old = DB::table('ticket_lines')->where('ticket_id', $ticket)->get()->keyBy('product_id');
             } else {
-                $ticket = DB::table('tickets')->insertGetId(['visit_id' => $visit, 'waiter_id' => $waiter, 'status' => 'pendiente', 'created_at' => now(), 'updated_at' => now()]);
+                $available = DB::table('restaurant_tables')->where('visit_id', $visit);
+                if ($table !== null) {
+                    abort_unless($available->where('id', $table)->exists(), 409, 'La mesa ya no pertenece a la cuenta. Vuelve a abrir la comanda.');
+                } else {
+                    $tables = $available->limit(2)->pluck('id');
+                    $table = $tables->count() === 1 ? $tables->first() : null;
+                }
+                $ticket = DB::table('tickets')->insertGetId(['visit_id' => $visit, 'table_id' => $table, 'waiter_id' => $waiter, 'status' => 'pendiente', 'created_at' => now(), 'updated_at' => now()]);
             }
             $new = collect($items)->pluck('quantity', 'product_id');
             $ids = $old->keys()->merge($new->keys())->unique();
-            $products = DB::table('products')->whereIn('id', $ids)->pluck('price', 'id');
-            $recipes = DB::table('recipes')->whereIn('product_id', $ids)->get()->groupBy('product_id');
+            $products = DB::table('products')->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $recipes = DB::table('recipes')->whereIn('product_id', $ids)->orderBy('product_id')->orderBy('ingredient_id')->lockForUpdate()->get()->groupBy('product_id');
             $deltas = [];
+            $needed = [];
             foreach ($ids as $id) {
                 abort_unless($recipes->has($id) && $products->has($id), 422, 'Producto sin receta disponible.');
                 $change = ($old->get($id)->quantity ?? 0) - $new->get($id, 0);
+                abort_if($change < 0 && $products[$id]->status !== 'active', 409, "El producto {$products[$id]->name} ya no está disponible para nuevas porciones.");
                 foreach ($recipes[$id] as $part) {
+                    if ($change < 0) {
+                        $needed[$part->ingredient_id] = true;
+                    }
                     $deltas[$part->ingredient_id] = ($deltas[$part->ingredient_id] ?? 0) + $change * $part->quantity;
                 }
             }
             ksort($deltas);
+            $ingredients = DB::table('ingredients')->whereIn('id', array_keys($deltas))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            foreach ($needed as $id => $required) {
+                abort_unless($ingredients->get($id)?->status === 'active', 409, 'Uno de los insumos de la receta está fuera de uso. Actualiza la comanda.');
+            }
             foreach ($deltas as $ingredient => $delta) {
                 if ($delta !== 0) {
                     $this->moveStock($ingredient, $delta, $waiter, "Comanda #{$ticket}");
@@ -82,7 +149,7 @@ class DiningRoom
             }
             DB::table('ticket_lines')->where('ticket_id', $ticket)->delete();
             foreach ($new as $id => $qty) {
-                DB::table('ticket_lines')->insert(['ticket_id' => $ticket, 'product_id' => $id, 'quantity' => $qty, 'price' => $old->get($id)->price ?? $products[$id]]);
+                DB::table('ticket_lines')->insert(['ticket_id' => $ticket, 'product_id' => $id, 'quantity' => $qty, 'price' => $old->get($id)->price ?? $products[$id]->price, 'product_name' => $old->get($id)->product_name ?? $products[$id]->name, 'product_category' => $old->get($id)->product_category ?? $products[$id]->category]);
             }
             DB::table('tickets')->where('id', $ticket)->update(['note' => $note, 'version' => ($version ?? 0) + 1, 'status' => $new->isEmpty() ? 'anulada' : 'pendiente', 'updated_at' => now()]);
 
@@ -102,6 +169,17 @@ class DiningRoom
 
     public function advance(int $ticket, string $action, int $actor, int $version): void
     {
+        DB::transaction(function () use ($ticket, $action, $actor, $version) {
+            if ($action === 'claim' || $action === 'ready') {
+                $cook = User::lockForUpdate()->findOrFail($actor);
+                abort_unless($cook->status === 'active' && $cook->hasAnyRole(['cocinero', 'administrador']), 403, 'La cuenta ya no tiene acceso a Cocina.');
+            }
+            $this->advanceTicket($ticket, $action, $actor, $version);
+        }, 3);
+    }
+
+    private function advanceTicket(int $ticket, string $action, int $actor, int $version): void
+    {
         $query = DB::table('tickets')->where('id', $ticket)->where('version', $version);
         $changes = match ($action) {
             'claim' => ['status' => 'preparando', 'cook_id' => $actor],
@@ -109,7 +187,7 @@ class DiningRoom
             'serve' => ['status' => 'servida'],
         };
         match ($action) {
-            'claim' => $query->where('status', 'pendiente')->whereNull('cook_id'),
+            'claim' => $query->whereIn('status', ['pendiente', 'preparando'])->whereNull('cook_id'),
             'ready' => $query->where('status', 'preparando')->where('cook_id', $actor),
             'serve' => $query->where('status', 'lista'),
         };

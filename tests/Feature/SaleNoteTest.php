@@ -33,8 +33,9 @@ class SaleNoteTest extends TestCase
         $room = app(DiningRoom::class);
         $this->visit = $room->open(DB::table('restaurant_tables')->whereIn('number', [1, 2])->pluck('id')->all(), $this->manager->id);
         $ticket = $room->writeTicket($this->visit, $this->manager->id, [['product_id' => DB::table('products')->where('name', 'Hamburguesa clásica')->value('id'), 'quantity' => 2]], '');
+        $cook = User::where('email', 'cocina@guichi.test')->firstOrFail();
         foreach (['claim', 'ready', 'serve'] as $index => $action) {
-            $room->advance($ticket, $action, $this->manager->id, $index + 1);
+            $room->advance($ticket, $action, $action === 'serve' ? $this->manager->id : $cook->id, $index + 1);
         }
         $room->sendToRegister($this->visit, 3700);
         $shift = app(CashRegister::class)->open($this->manager->id, 0);

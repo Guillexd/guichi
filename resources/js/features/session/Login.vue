@@ -1,7 +1,6 @@
 <script setup>
 import { ref } from "vue";
 import {
-    Coffee,
     ArrowRight,
     KeyRound,
     UtensilsCrossed,
@@ -14,6 +13,7 @@ import {
 } from "lucide-vue-next";
 import Button from "../../components/ui/Button.vue";
 import { useWorkspace } from "../../shared/context";
+import { installGuichi, installPrompt } from "../../shared/pwa";
 const { repos, demo } = useWorkspace();
 const email = ref(""),
     password = ref(""),
@@ -55,41 +55,34 @@ function choose(login) {
                 guichi<span class="brand-dot">.</span>
             </div>
             <div class="poster-content">
-                <p class="eyebrow">
-                    Cuaderno de servicio &nbsp; / &nbsp; Nº 01
-                </p>
-                <h1>De la mesa<br /><em>a la cocina.</em></h1>
+                <h1>De la mesa<br />a la cocina.</h1>
                 <p>
                     El salón, las comandas y la caja de tu restaurante en un
                     mismo lugar.
                 </p>
                 <div class="poster-art" aria-hidden="true">
-                    <svg viewBox="0 0 400 130" fill="none">
-                        <g
-                            stroke="currentColor"
-                            stroke-width="2.5"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        >
-                            <path
-                                d="M31 102h330M57 65h104c0 23-19 40-43 40H99c-24 0-42-17-42-40ZM163 69h12c18 0 12 24-18 24M74 112h89M89 50c11-13-10-15 0-30m22 30c11-13-9-17 1-30m22 30c12-14-7-19 2-34"
-                            />
-                            <path
-                                d="M218 94c0-33 30-59 64-59s65 26 65 59zM208 100h148M274 34c-5-12 17-12 14 0M230 76c4-12 14-23 28-29"
-                            />
+                    <svg viewBox="0 0 460 164" fill="none" focusable="false">
+                        <path d="M2 2h456v160H2zM278 2v92m0 36v32" stroke="#4b6a7e" />
+                        <g stroke="currentColor" stroke-width="1.5">
+                            <rect x="37" y="34" width="78" height="43" rx="8" />
+                            <rect x="37" y="100" width="78" height="30" rx="8" />
+                            <rect x="155" y="34" width="78" height="43" rx="8" />
+                            <rect x="155" y="100" width="78" height="30" rx="8" />
+                            <path d="M50 28h16m20 0h16M50 83h16m20 0h16m66-55h16m20 0h16m-52 55h16m20 0h16" stroke-linecap="round" />
+                            <path d="M310 44h104v74H310zM324 63h76m-76 16h62m-62 16h40" stroke-linecap="round" />
+                            <path d="M233 115h60q17 0 17-17" stroke-dasharray="3 5" />
+                            <circle cx="241" cy="115" r="4" fill="currentColor" />
                         </g>
                     </svg>
                 </div>
             </div>
             <div class="poster-foot">
-                <span>COCINA & CAFÉ</span
-                ><span>✳ &nbsp; SERVICIO DE CASA</span>
+                <span>Cocina &amp; Café</span>
             </div>
         </section>
         <section class="login-main">
-            <form @submit.prevent="login" class="login-form">
+            <form @submit.prevent="login" class="login-form" :aria-busy="busy">
                 <div class="login-symbol"><UtensilsCrossed /></div>
-                <p class="eyebrow">Acceso del equipo</p>
                 <h2>Inicia tu turno</h2>
                 <p class="muted">Ingresa con tu cuenta del restaurante.</p>
                 <label
@@ -120,10 +113,13 @@ function choose(login) {
                                 :size="18"
                             /></button></span
                 ></label>
-                <p v-if="error" class="error" role="alert">{{ error }}</p>
+                <Transition name="form-error">
+                    <p v-if="error" class="error" role="alert">{{ error }}</p>
+                </Transition>
                 <Button :disabled="busy" class="w-full"
                     >{{ busy ? "Entrando…" : "Entrar al sistema" }} <ArrowRight
                 /></Button>
+                <Button v-if="installPrompt" variant="outline" type="button" class="w-full mt-2" @click="installGuichi">Instalar Guichi</Button>
                 <div v-if="demo" class="demo">
                     <div class="eyebrow">
                         <KeyRound :size="14" /> Probar un rol · Demo local

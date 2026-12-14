@@ -13,7 +13,9 @@ class NotifyRestaurant
     {
         $response = $next($request);
         if (! $request->isMethodSafe() && $response->isSuccessful()) {
-            rescue(fn () => RestaurantUpdated::dispatch());
+            rescue(function (): void {
+                broadcast(new RestaurantUpdated)->toOthers();
+            });
         }
 
         return $response;

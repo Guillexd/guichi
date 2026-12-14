@@ -1,0 +1,17 @@
+{
+    "id": "/",
+    "name": "Guichi · Cocina & Café",
+    "short_name": "Guichi",
+    "description": "Salón, cocina y caja de tu restaurante.",
+    "lang": "es-PE",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#f2f6f8",
+    "theme_color": "#0d2335",
+    "icons": [
+        { "src": "/guichi-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+        { "src": "/guichi-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+        { "src": "/guichi-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    ]
+}

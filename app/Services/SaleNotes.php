@@ -14,7 +14,7 @@ class SaleNotes
     {
         $sale = DB::table('cash_entries')->where(['kind' => 'venta', 'visit_id' => $visit])->first();
         abort_unless($sale, 404, 'No existe una venta cobrada para esta cuenta.');
-        $items = DB::table('ticket_lines as l')->join('tickets as t', 't.id', '=', 'l.ticket_id')->join('products as p', 'p.id', '=', 'l.product_id')->where(['t.visit_id' => $visit, 't.status' => 'servida'])->orderBy('t.id')->orderBy('p.name')->get(['p.name', 'l.price', 'l.quantity', 't.id as ticket']);
+        $items = DB::table('ticket_lines as l')->join('tickets as t', 't.id', '=', 'l.ticket_id')->join('products as p', 'p.id', '=', 'l.product_id')->where(['t.visit_id' => $visit, 't.status' => 'servida'])->select('l.price', 'l.quantity', 't.id as ticket')->selectRaw('COALESCE(l.product_name, p.name) as name')->orderBy('t.id')->orderBy('name')->get();
 
         $abonos = DB::table('visit_installments as i')->join('cash_entries as e', 'i.entry_id', '=', 'e.id')->where('i.visit_id', $visit)->get(['e.id', 'e.description', 'e.amount', 'e.created_at']);
         $parts = DB::table('payment_parts')->whereIn('entry_id', $abonos->pluck('id')->push($sale->id))->groupBy('method')->selectRaw('method, SUM(amount) as amount')->orderBy('method')->get()->map(fn ($p) => ['method' => $p->method, 'amount' => (int) $p->amount]);

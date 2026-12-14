@@ -1,5 +1,6 @@
-export function createHttp(csrf, onSessionExpired) {
+export function createHttp(csrf, onSessionExpired, socketId = () => undefined) {
     const request = async (url, method = "GET", body) => {
+        const socket = url.startsWith("/api/v1/") && method !== "GET" ? socketId() : undefined;
         const response = await fetch(url, {
             method,
             credentials: "same-origin",
@@ -7,6 +8,7 @@ export function createHttp(csrf, onSessionExpired) {
                 Accept: "application/json",
                 "Content-Type": "application/json",
                 "X-CSRF-TOKEN": csrf,
+                ...(socket ? { "X-Socket-ID": socket } : {}),
             },
             body: body === undefined ? undefined : JSON.stringify(body),
         });

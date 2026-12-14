@@ -6,6 +6,7 @@ export const diningRepository = (api) => ({
             table_id: table.id,
             other_visit: table.visit_id,
         }),
+    split: (visit, command) => api(`visits/${visit}/split`, "POST", command),
     serve: (ticket) =>
         api(`tickets/${ticket.id}/serve`, "POST", { version: ticket.version }),
     sendToRegister: (visit, total) =>

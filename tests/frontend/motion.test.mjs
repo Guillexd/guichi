@@ -103,3 +103,36 @@ test("gerente recibe un timbre por cuenta nueva, incluso en Salón; respeta sile
         disconnect();
     }
 });
+
+test("los avisos de sueldos son privados, silenciosos y no se repiten en cada refresco", async () => {
+    for (const role of ["gerente", "administrador", "mesero", "cocinero"]) {
+        const office = role === "gerente" || role === "administrador";
+        const sounds = [];
+        let payroll = { today: "2026-12-13", overdue: 1, dueToday: 1 };
+        const app = createWorkspace({
+            boot: { user: { role } },
+            repos: { floor: { snapshot: async () => ({ tables: [], tickets: [], payroll }) } },
+            subscribe: () => () => {},
+            chime: { play: (key) => sounds.push(key) },
+        });
+        const disconnect = app.connect();
+        try {
+            await app.refresh();
+            await app.refresh();
+            assert.equal(app.payrollDue.value, office ? 2 : 0);
+            assert.deepEqual(app.announcements.value.map((notice) => notice.kind), office ? ["salary"] : []);
+
+            payroll = { ...payroll, dueToday: 0 };
+            await app.refresh();
+            assert.equal(app.payrollDue.value, office ? 1 : 0);
+            assert.equal(app.announcements.value.length, office ? 1 : 0);
+
+            payroll = { ...payroll, today: "2026-12-14" };
+            await app.refresh();
+            assert.equal(app.announcements.value.length, office ? 2 : 0);
+            assert.deepEqual(sounds, []);
+        } finally {
+            disconnect();
+        }
+    }
+});

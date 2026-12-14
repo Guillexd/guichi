@@ -2,13 +2,14 @@
 
 namespace App\Events;
 
+use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 
 class RestaurantUpdated implements ShouldBroadcastNow
 {
-    use Dispatchable;
+    use Dispatchable, InteractsWithSockets;
 
     public function broadcastOn(): PrivateChannel
     {

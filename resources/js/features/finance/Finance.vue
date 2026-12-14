@@ -7,18 +7,19 @@ import {
     ArrowUpRight,
     Scale,
     Receipt,
-    BellRing,
-    VolumeX,
+    History,
+    ListFilter,
 } from "lucide-vue-next";
 import { money, time } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
+import { vReveal } from "../../shared/reveal";
 import Modal from "../../components/Modal.vue";
 import Button from "../../components/ui/Button.vue";
 import ReceiptDialog from "../receipts/ReceiptDialog.vue";
 import RegisterQueue from "./RegisterQueue.vue";
 import DatePicker from "../../components/ui/DatePicker.vue";
 import { methods } from "./register";
-const { state, date, busy, repos, run, today, sound, toggleSound } =
+const { state, date, busy, repos, run, today, registerQueue, offline } =
     useWorkspace();
 import SplitPayment from "./SplitPayment.vue";
 import ShiftPanel from "./ShiftPanel.vue";
@@ -26,6 +27,8 @@ import ShiftHistory from "./ShiftHistory.vue";
 import { sumParts, cents } from "./payments";
 const payments = ref([]),
     shiftId = ref(null);
+const view = ref("Operación");
+const sections = [["Operación", Wallet], ["Movimientos y ventas", ListFilter], ["Cierres de turno", History]];
 function newMovement() {
     shiftId.value = state.register?.shift?.id;
     payments.value = [];
@@ -89,32 +92,29 @@ async function save() {
 </script>
 <template>
     <section>
-        <p class="eyebrow section-tag"><span /> Control del negocio</p>
         <div class="page-title">
             <div>
-                <h1>Caja y ventas<span>.</span></h1>
-                <p>
-                    Revisa los movimientos de caja y el rendimiento de las
-                    ventas cobradas.
-                </p>
+                <h1>Caja<span>.</span></h1>
+                <p>Cobra cuentas del salón, controla el efectivo y consulta los cierres.</p>
             </div>
             <div class="action-row">
-                <Button
-                    variant="outline"
-                    :aria-pressed="sound"
-                    @click="toggleSound"
-                    ><component :is="sound ? BellRing : VolumeX" />{{
-                        sound ? "Sonido activo" : "Activar sonido"
-                    }}</Button
-                ><Button :disabled="!state.register?.shift" @click="newMovement"
+                <Button :disabled="!state.register?.shift || busy || offline" @click="newMovement"
                     ><Plus />Registrar movimiento</Button
                 >
             </div>
         </div>
+        <div class="register-nav" role="group" aria-label="Secciones de caja">
+            <button v-for="[name, icon] in sections" :key="name" type="button" :aria-pressed="view === name" @click="view = name">
+                <component :is="icon" :size="17" aria-hidden="true" /> {{ name }}
+                <span v-if="name === 'Operación' && registerQueue.length" class="pill pendiente">{{ registerQueue.length }}</span>
+            </button>
+        </div>
+        <div v-if="view === 'Operación'" class="register-operation" :class="{ 'register-open': state.register?.shift }">
         <ShiftPanel
             v-if="state.register"
+            class="register-shift"
             :register="state.register"
-            :busy="busy"
+            :busy="busy || offline"
             @open="
                 (cash) => run(() => repos.finance.open(cash), 'Turno abierto')
             "
@@ -126,14 +126,17 @@ async function save() {
                     )
             "
         />
-        <ShiftHistory :history="state.history" />
+        <p v-else class="panel padded register-shift" role="status">{{ offline ? 'No se pudo consultar el turno de caja.' : 'Consultando turno de caja…' }}</p>
         <RegisterQueue @paid="(id) => (receipt = id)" />
+        </div>
+        <ShiftHistory v-else-if="view === 'Cierres de turno'" :history="state.history" />
+        <div v-else>
         <div class="section-actions">
-            <h3>Resumen del día</h3>
+            <h2>Actividad por fecha</h2>
             <DatePicker v-model="date" :today="today" />
         </div>
         <div class="stats">
-            <article v-for="[label, value, icon, color] in stats">
+            <article v-for="[label, value, icon, color] in stats" :key="label">
                 <div class="stat-symbol" :class="color">
                     <component :is="icon" />
                 </div>
@@ -150,10 +153,10 @@ async function save() {
                 {{ money(total) }}</span
             >
         </div>
-        <div class="analytics">
+        <div v-reveal class="analytics">
             <section class="panel padded">
-                <p class="eyebrow">Últimos 7 días</p>
                 <h2>Ventas cobradas</h2>
+                <p class="muted">Últimos 7 días</p>
                 <div class="bars">
                     <div
                         v-for="d in state.days"
@@ -169,8 +172,8 @@ async function save() {
                 </div>
             </section>
             <section class="panel padded">
-                <p class="eyebrow">Últimos 7 días</p>
                 <h2>Más vendidos</h2>
+                <p class="muted">Últimos 7 días</p>
                 <div v-for="(p, i) in state.top" class="rank">
                     <span>{{ i + 1 }}.</span><b>{{ p.name }}</b
                     ><small>{{ p.units }} ud.</small>
@@ -180,18 +183,18 @@ async function save() {
                 </div>
             </section>
         </div>
-        <section class="panel">
+        <section v-reveal class="panel">
             <header class="panel-head">
                 <div>
-                    <p class="eyebrow">
+                    <h2 id="daily-movements">Movimientos del día</h2>
+                    <p class="muted">
                         {{ day.checks || 0 }} cuentas cobradas · Ticket medio
                         {{ money(state.ticketAverage) }}
                     </p>
-                    <h2>Movimientos del día</h2>
                 </div>
                 <Receipt />
             </header>
-            <div class="table-scroll">
+            <div v-if="state.entries.length" class="table-scroll" tabindex="0" role="region" aria-labelledby="daily-movements">
                 <table>
                     <thead>
                         <tr>
@@ -204,7 +207,7 @@ async function save() {
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-for="e in state.entries">
+                        <tr v-for="e in state.entries" :key="e.id">
                             <td>{{ time(e.created_at) }}</td>
                             <td>{{ e.shift_id ? "#" + e.shift_id : "—" }}</td>
                             <td>
@@ -242,6 +245,7 @@ async function save() {
                 automáticamente.
             </p>
         </section>
+        </div>
         <ReceiptDialog
             v-if="receipt"
             :visit="receipt"

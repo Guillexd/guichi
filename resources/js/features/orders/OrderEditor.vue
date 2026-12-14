@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { Search, Plus, Minus, Send, ShoppingBag } from "lucide-vue-next";
 import { money } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
@@ -8,7 +8,7 @@ import Button from "../../components/ui/Button.vue";
 import ProductIcon from "../../components/ProductIcon.vue";
 import { ToggleGroupRoot, ToggleGroupItem } from "reka-ui";
 const { state, busy, tableNames, run, repos } = useWorkspace();
-const props = defineProps({ visit: Number, ticket: Object });
+const props = defineProps({ visit: Number, ticket: Object, tableId: Number });
 const emit = defineEmits(["close"]);
 const initial = props.ticket,
     version = initial?.version,
@@ -20,12 +20,33 @@ const initial = props.ticket,
     note = ref(initial?.note || ""),
     search = ref(""),
     category = ref("Todo");
+const knownProducts = new Map();
+watch(() => state.products, (products) => {
+    for (const product of products) knownProducts.set(product.id, product);
+}, { immediate: true });
+const menu = computed(() => {
+    const assigned = new Map((initial?.items ?? []).map((item) => [item.product_id, item]));
+    const result = state.products.filter((product) => product.orderable !== false || assigned.has(product.id) || quantities.value[product.id] > 0).map((product) => {
+        const line = assigned.get(product.id);
+        assigned.delete(product.id);
+        return line ? { ...product, name: line.name, category: line.category, price: line.price } : product;
+    });
+    for (const line of assigned.values()) result.push({ ...line, id: line.product_id, available: 0, orderable: false });
+    const shown = new Set(result.map((product) => product.id));
+    for (const [key, quantity] of Object.entries(quantities.value)) {
+        const id = Number(key);
+        if (quantity > 0 && !shown.has(id) && knownProducts.has(id)) {
+            result.push({ ...knownProducts.get(id), available: 0, orderable: false });
+        }
+    }
+    return result;
+});
 const categories = computed(() => [
     "Todo",
-    ...new Set(state.products.map((p) => p.category)),
+    ...new Set(menu.value.map((p) => p.category)),
 ]);
 const products = computed(() =>
-    state.products.filter(
+    menu.value.filter(
         (p) =>
             (category.value === "Todo" || p.category === category.value) &&
             p.name
@@ -43,7 +64,7 @@ const total = computed(() =>
         (s, i) =>
             s +
             i.quantity *
-                (state.products.find((p) => p.id === i.product_id)?.price || 0),
+                (menu.value.find((p) => p.id === i.product_id)?.price || 0),
         0,
     ),
 );
@@ -52,6 +73,10 @@ const stale = computed(
         initial &&
         state.tickets.find((t) => t.id === initial.id)?.version !== version,
 );
+const unavailableItems = computed(() => items.value.some(({ product_id, quantity }) => {
+    const product = menu.value.find((p) => p.id === product_id);
+    return product?.orderable === false && quantity > max(product);
+}));
 function max(p) {
     return Math.min(
         99,
@@ -66,7 +91,7 @@ async function save() {
     )
         return;
     const result = await run(
-        () => repos.orders.save(props.visit, initial, items.value, note.value),
+        () => repos.orders.save(props.visit, initial, items.value, note.value, props.tableId),
         initial ? "Comanda actualizada" : "Comanda enviada a cocina",
     );
     if (result) emit("close");
@@ -78,9 +103,10 @@ async function save() {
         :title="initial ? 'Editar comanda #' + initial.id : 'Nueva comanda'"
         :eyebrow="'Mesa ' + tableNames(visit) + ' · Carta de la casa'"
         @close="emit('close')"
-        ><p v-if="stale" class="error">
+         ><p v-if="stale" class="error">
             Esta comanda ha cambiado. Cierra el editor y revisa su estado.
-        </p>
+         </p>
+        <p v-if="unavailableItems" class="error">Retira las porciones añadidas de los productos que ya no están disponibles.</p>
         <div class="search">
             <Search :size="17" /><input
                 v-model="search"
@@ -126,7 +152,7 @@ async function save() {
                     ><small
                         >{{ money(p.price) }} ·
                         {{
-                            p.available
+                            p.orderable === false ? "No admite más porciones" : p.available
                                 ? p.available + " disponibles"
                                 : "Agotado"
                         }}</small
@@ -168,7 +194,7 @@ async function save() {
             ><footer class="modal-foot">
                 <Button variant="outline" @click="emit('close')">Volver</Button
                 ><Button
-                    :disabled="busy || stale || (!initial && !items.length)"
+                    :disabled="busy || stale || unavailableItems || (!initial && !items.length)"
                     @click="save"
                     ><Send />{{
                         initial

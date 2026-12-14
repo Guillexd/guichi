@@ -11,10 +11,11 @@ class SessionController extends Controller
     public function login(Request $request): array
     {
         $data = $request->validate(['email' => 'required|email', 'password' => 'required|string']);
-        if (! Auth::attempt($data)) {
-            throw ValidationException::withMessages(['email' => 'El correo o la contraseña no coinciden.']);
+        if (! Auth::attempt($data + ['status' => 'active'])) {
+            throw ValidationException::withMessages(['email' => 'No se pudo iniciar sesión. Revisa tus datos o consulta con Administración.']);
         }
         $request->session()->regenerate();
+        $request->session()->put('access_version', (int) $request->user()->access_version);
 
         return ['ok' => true];
     }

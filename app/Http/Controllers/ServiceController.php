@@ -5,19 +5,26 @@ namespace App\Http\Controllers;
 use App\Http\Resources\BoardResource;
 use App\Http\Resources\DiningTableResource;
 use App\Services\CashRegister;
+use App\Services\Catalog;
 use App\Services\DiningRoom;
+use App\Services\Payroll;
 use App\Services\RestaurantBoard;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class ServiceController extends Controller
 {
-    public function __construct(private DiningRoom $room) {}
+    public function __construct(private DiningRoom $room, private Catalog $catalog) {}
 
-    public function board(RestaurantBoard $board): BoardResource
+    public function board(Request $request, RestaurantBoard $board, Payroll $payroll): BoardResource
     {
-        return new BoardResource($board->snapshot());
+        $snapshot = $board->snapshot();
+        if ($request->user()->hasAnyRole(['gerente', 'administrador'])) {
+            $snapshot['payroll'] = $payroll->reminders();
+        }
+
+        return new BoardResource($snapshot);
     }
 
     public function addTable(Request $request): DiningTableResource
@@ -47,7 +54,25 @@ class ServiceController extends Controller
     {
         $data = $request->validate(['items' => ($ticket ? 'present' : 'required').'|array|max:80', 'items.*.product_id' => 'required|integer|distinct|exists:products,id', 'items.*.quantity' => 'required|integer|min:1|max:99', 'note' => 'nullable|string|max:240', 'version' => $ticket ? 'required|integer|min:1' : 'prohibited']);
 
-        return ['id' => $this->room->writeTicket($visit, $request->user()->id, $data['items'], $data['note'] ?? '', $ticket, $data['version'] ?? null)];
+        $origin = $request->validate(['table_id' => $ticket ? 'prohibited' : 'sometimes|integer|min:1']);
+
+        return ['id' => $this->room->writeTicket($visit, $request->user()->id, $data['items'], $data['note'] ?? '', $ticket, $data['version'] ?? null, $origin['table_id'] ?? null)];
+    }
+
+    public function split(Request $request, int $visit): array
+    {
+        $data = $request->validate([
+            'table_id' => 'required|integer|min:1',
+            'group' => 'required|array|list|min:2',
+            'group.*' => 'required|integer|min:1|distinct',
+            'tickets' => 'present|array|list',
+            'tickets.*' => 'required|array:id,version,move',
+            'tickets.*.id' => 'required|integer|min:1|distinct',
+            'tickets.*.version' => 'required|integer|min:1',
+            'tickets.*.move' => 'required|boolean',
+        ]);
+
+        return $this->room->split($visit, $data['table_id'], $request->user()->id, $data['group'], $data['tickets']);
     }
 
     public function advance(Request $request, int $ticket, string $action): array
@@ -83,36 +108,67 @@ class ServiceController extends Controller
 
     public function inventory(): array
     {
-        return ['ingredients' => DB::table('ingredients')->orderBy('name')->get(), 'movements' => DB::table('stock_movements as m')->join('ingredients as i', 'i.id', '=', 'm.ingredient_id')->join('users as u', 'u.id', '=', 'm.user_id')->latest('m.id')->limit(50)->get(['m.*', 'i.name', 'i.unit', 'u.name as actor'])];
+        return ['menuCategories' => $this->catalog->categories(), 'ingredients' => DB::table('ingredients')->orderBy('name')->get(), 'movements' => DB::table('stock_movements as m')->join('ingredients as i', 'i.id', '=', 'm.ingredient_id')->join('users as u', 'u.id', '=', 'm.user_id')->latest('m.id')->limit(50)->get(['m.*', 'i.name', 'i.unit', 'u.name as actor'])];
     }
 
     public function stock(Request $request, int $ingredient): array
     {
         $data = $request->validate(['delta' => 'required|integer|between:-1000000,1000000|not_in:0', 'reason' => 'required|string|max:140']);
-        DB::transaction(fn () => $this->room->moveStock($ingredient, $data['delta'], $request->user()->id, $data['reason']), 3);
+        DB::transaction(function () use ($ingredient, $data, $request) {
+            $row = DB::table('ingredients')->lockForUpdate()->find($ingredient);
+            abort_unless($row, 404);
+            abort_if($row->status === 'archived', 409, 'Reactiva el insumo para ajustar sus existencias.');
+            $this->room->moveStock($ingredient, $data['delta'], $request->user()->id, $data['reason']);
+        }, 3);
 
         return ['ok' => true];
     }
 
-    public function ingredient(Request $request): array
+    public function ingredient(Request $request, ?int $ingredient = null): array
     {
-        $data = $request->validate(['name' => 'required|string|max:70|unique:ingredients', 'unit' => 'required|in:unid,g,ml', 'minimum' => 'required|integer|between:0,1000000']);
+        $unique = Rule::unique('ingredients', 'name');
+        $data = $request->validate(['name' => ['required', 'string', 'max:70', $ingredient === null ? $unique : $unique->ignore($ingredient)], 'unit' => 'required|in:unid,g,ml', 'minimum' => 'required|integer|between:0,1000000']);
 
-        return ['id' => DB::table('ingredients')->insertGetId($data + ['stock' => 0])];
+        return ['id' => $this->catalog->saveIngredient($ingredient, $data)];
     }
 
-    public function product(Request $request): array
+    public function product(Request $request, ?int $product = null): array
     {
-        $data = $request->validate(['name' => 'required|string|max:70|unique:products', 'category' => 'required|string|max:50', 'price' => 'required|integer|between:1,1000000', 'recipe' => 'required|array|max:60', 'recipe.*.ingredient_id' => 'required|integer|distinct|exists:ingredients,id', 'recipe.*.quantity' => 'required|integer|between:1,100000']);
+        $unique = Rule::unique('products', 'name');
+        $data = $request->validate(['name' => ['required', 'string', 'max:70', $product === null ? $unique : $unique->ignore($product)], 'category_id' => 'required_without:category|integer|exists:menu_categories,id', 'category' => 'required_without:category_id|string|max:50', 'price' => 'required|integer|between:1,1000000', 'recipe' => 'required|array|min:1|max:60', 'recipe.*' => 'array:ingredient_id,quantity', 'recipe.*.ingredient_id' => 'required|integer|distinct|exists:ingredients,id', 'recipe.*.quantity' => 'required|integer|between:1,100000']);
 
-        return DB::transaction(function () use ($data) {
-            $id = DB::table('products')->insertGetId(['name' => $data['name'], 'category' => $data['category'], 'price' => $data['price']]);
-            foreach ($data['recipe'] as $part) {
-                DB::table('recipes')->insert(['product_id' => $id, 'ingredient_id' => $part['ingredient_id'], 'quantity' => $part['quantity']]);
-            }
-            DB::afterCommit(fn () => Cache::forget(RestaurantBoard::CATALOG_KEY));
+        return ['id' => $this->catalog->saveProduct($product, $data)];
+    }
 
-            return ['id' => $id];
-        });
+    public function ingredientStatus(Request $request, int $ingredient): array
+    {
+        $data = $request->validate(['status' => 'required|in:active,suspended,archived']);
+        $this->catalog->ingredientStatus($ingredient, $data['status']);
+
+        return ['ok' => true];
+    }
+
+    public function productStatus(Request $request, int $product): array
+    {
+        $data = $request->validate(['status' => 'required|in:active,suspended,archived']);
+        $this->catalog->productStatus($product, $data['status']);
+
+        return ['ok' => true];
+    }
+
+    public function menuCategory(Request $request, ?int $category = null): array
+    {
+        $unique = Rule::unique('menu_categories', 'name');
+        $data = $request->validate(['name' => ['required', 'string', 'max:50', $category === null ? $unique : $unique->ignore($category)], 'position' => 'required|integer|between:0,9999']);
+
+        return ['id' => $this->catalog->saveCategory($category, $data)];
+    }
+
+    public function deleteMenuCategory(Request $request, int $category): array
+    {
+        $data = $request->validate(['destination_id' => ['nullable', 'integer', 'exists:menu_categories,id', Rule::notIn([$category])]]);
+        $this->catalog->removeCategory($category, isset($data['destination_id']) ? (int) $data['destination_id'] : null);
+
+        return ['ok' => true];
     }
 }

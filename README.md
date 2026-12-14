@@ -18,6 +18,13 @@ php artisan reverb:start --host=127.0.0.1 --port=8080
 
 Con `artisan serve`, abre `http://localhost:8000`. Si usas un sitio de Laragon, su raíz pública debe apuntar a `public/`. No hace falta un worker de colas para estas notificaciones. El indicador **En vivo** confirma la suscripción al canal privado; sin conexión WebSocket se consultan los cambios cada 5 segundos mientras la pantalla sea visible. Para modificar Vue o CSS: `npm run dev`; para generar los recursos estáticos: `npm run build`.
 
+## Instalar Guichi
+
+- **Chrome o Edge**: entra a Guichi y elige **Instalar Guichi** en el menú lateral o en el menú del navegador. En Android también puede figurar como **Agregar a la pantalla principal**.
+- **iPhone o iPad**: desde Safari, abre **Compartir → Añadir a pantalla de inicio**.
+- La instalación y la pantalla de desconexión funcionan con **HTTPS**, o en `localhost` para desarrollo. Si los teléfonos entran por la IP del servidor en la red del restaurante, usa HTTPS también en esa dirección (y WSS para Reverb).
+- Las comandas, los pagos y la consulta del estado actual requieren conexión. La aplicación instalada muestra una pantalla para reintentar cuando no puede acceder al servidor.
+
 ## Accesos locales
 
 | Perfil | Correo |
@@ -32,7 +39,7 @@ Contraseña de demostración: `Guichi-demo-2026`. Los botones del login local re
 
 ## Recorrido de una cuenta
 
-1. **Mesero → Salón**: abre una mesa numerada. Puedes unir otra mesa libre o consolidar dos cuentas abiertas; las comandas pasan al grupo conservando el cocinero asignado.
+1. **Mesero → Salón**: abre una mesa numerada. Puedes unir otra mesa libre o consolidar dos cuentas abiertas; las comandas pasan al grupo conservando el cocinero asignado. Para corregir una unión, abre la mesa que quieres retirar y elige **Separar mesa**. Revisa qué comandas se quedan o pasan a la cuenta nueva. Si ninguna se mueve, la mesa queda libre. La separación está disponible antes de recibir abonos o enviar la cuenta a Caja.
 2. **Nueva comanda**: selecciona platos y cantidades, escribe la nota de cocina y envía. La reserva de insumos es inmediata. Las porciones disponibles las limita el ingrediente más escaso de la receta. Si falta stock, no se guarda ni descuenta una parte de la comanda.
 3. **Editar**: mientras está pendiente puedes agregar o quitar platos. Guardar una comanda vacía la anula y devuelve la reserva. Una comanda tomada se bloquea para evitar que cambie lo que el cocinero ya está preparando. Para un adicional, crea otra comanda sobre la misma cuenta.
 4. **Cocinero → Cocina**: toma una comanda pendiente. Solo su responsable puede marcarla lista. El mesero recibe el nuevo estado y confirma la entrega desde la mesa.
@@ -46,11 +53,14 @@ Contraseña de demostración: `Guichi-demo-2026`. Los botones del login local re
 
 **Caché:** `RestaurantBoard` guarda productos, precios y composición de las recetas en `restaurant:catalog:v2` durante diez minutos usando el almacén `database`. El alta de producto invalida la clave después del commit. En cada actualización se lee el stock y se recalculan las porciones. Mesas, comandas, pagos y saldos se consultan directamente en MySQL.
 
-**Tiempo real y celulares:** `NotifyRestaurant` publica `RestaurantUpdated` después de cada modificación exitosa. Laravel Reverb distribuye la señal por WebSocket en el canal privado `restaurant`; Laravel Echo la recibe y vuelve a consultar los datos autorizados. La sesión del empleado autoriza la suscripción. Si falla la conexión, la interfaz visible refresca cada cinco segundos. Para una prueba en Wi-Fi de confianza, inicia Laravel y Reverb escuchando en la IP de red del servidor (o `--host=0.0.0.0`) y abre en los teléfonos esa IP con el puerto de Laravel. El puerto de Reverb también debe ser accesible. No uses `localhost` en el navegador del teléfono. Para operación pública usa HTTPS/WSS y cuentas propias.
+**Tiempo real y celulares:** `NotifyRestaurant` publica `RestaurantUpdated` después de cada modificación exitosa. Laravel Reverb distribuye la señal por WebSocket en el canal privado `restaurant`; Laravel Echo la recibe y consulta los datos autorizados. El dispositivo que hizo el cambio refresca con su propia operación y no recibe su mismo aviso. Con **En vivo** no se consulta periódicamente el tablero: se sincroniza al conectarse, volver a la pantalla, recibir un aviso o recuperarse de un error de consulta. Gerencia y Administración también se sincronizan al cambiar el día para actualizar vencimientos. Sin WebSocket, la pantalla visible usa una consulta de respaldo cada cinco segundos. Para Wi-Fi, inicia Laravel y Reverb escuchando en la IP del servidor (o `--host=0.0.0.0`) y usa esa IP en los teléfonos. Para operación pública usa HTTPS/WSS y cuentas propias.
 
-- **Insumos** (administrador): altas de insumos, mínimos, entradas y salidas con motivo, historial reciente, productos y recetas. Los precios se guardan en céntimos; las recetas se expresan en unidades, gramos o mililitros enteros.
-- **Caja** (gerente/administrador): ventas cobradas, ingresos y egresos manuales, sueldos, neto diario, ticket medio, siete días de ventas y productos más vendidos. El neto de caja es movimiento de dinero, no utilidad contable.
-- **Equipo** (gerente/administrador): sueldo por período, próximo vencimiento, pagos diarios, semanales, quincenales (15 días) o mensuales. Confirmar un pago vencido registra un egreso y avanza la fecha. Se pueden programar descansos por intervalo de horas o días, sin superposiciones. El alta de cuentas con rol está reservada al administrador.
+- **Insumos y carta** (administrador): edita insumos, mínimos, productos, precios y recetas. Todos tienen estados activo, suspendido y archivado. Suspender un insumo retira de la carta los platos que lo usan; las comandas ya registradas pueden continuar. Para archivar un insumo, primero ajusta el stock a cero y resuelve las comandas pendientes que podrían devolverlo. Cambia la unidad solo antes de que el insumo tenga uso. Las recetas se pueden cambiar cuando ya no tienen comandas pendientes; el nombre y precio de las líneas registradas se conservan. Los productos e insumos archivados se consultan y reactivan desde el filtro **Archivados**.
+- **Caja** (gerente/administrador): **Operación** agrupa el turno y las cuentas enviadas desde Salón, con búsqueda por mesa o número de cuenta. En **Revisar cuenta** se consulta el consumo y se registra un abono o el pago del saldo. **Movimientos y ventas** permite consultar una fecha, y **Cierres de turno** reúne los arqueos y sus movimientos. El neto de caja es movimiento de dinero, no utilidad contable.
+- **Categorías** (administrador): en **Insumos → Categorías** puedes crear, editar, ordenar y eliminar grupos de la carta. Para eliminar una categoría usada debes indicar dónde mover sus productos; las recetas y el historial se conservan.
+- **Equipo** (gerente/administrador): la agenda de sueldos distingue pagos vencidos, de hoy y próximos. Los avisos dentro de Guichi y el contador de Equipo señalan los sueldos por pagar. Al confirmar un pago, se registra un egreso en el turno abierto y se avanza al siguiente vencimiento según la frecuencia: diaria, semanal, quincenal (15 días) o mensual. En **Historial de pagos** se puede filtrar por empleado y consultar la fecha, el importe, los medios, el turno y quién registró el pago. Se pueden programar descansos sin superposiciones. Solo administración puede dar de alta cuentas.
+- **Descuento manual de sueldo:** al pagar, puedes escribir un importe en soles. El historial conserva el sueldo base, el descuento y el neto registrado en Caja. Los permisos del período están disponibles como referencia. Si dejas el campo vacío, se paga el sueldo completo.
+- **Cuentas de empleados** (administrador): edita nombre, correo, rol y contraseña. Suspender bloquea el acceso y mantiene el calendario de sueldos; reactivar requiere iniciar sesión de nuevo. Dar de baja cierra el acceso de forma definitiva y mantiene el historial, incluidos los pagos pendientes hasta la fecha de baja. Las comandas en preparación pasan a estar sin asignar para que otro cocinero pueda continuarlas. Las bajas siguen en el filtro **Bajas** de Empleados y en el historial.
 
 ## Instalación nueva
 

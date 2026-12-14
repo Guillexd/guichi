@@ -3,8 +3,6 @@ import { ref, computed } from "vue";
 import {
     LockKeyhole,
     LockKeyholeOpen,
-    Banknote,
-    Wallet,
 } from "lucide-vue-next";
 import Button from "../../components/ui/Button.vue";
 import { money } from "../../shared/format";
@@ -43,47 +41,41 @@ function submit() {
 }
 </script>
 <template>
-    <section class="panel padded mb-5">
-        <div class="section-actions">
+    <section class="panel padded">
+        <div class="register-shift-head">
             <div>
-                <p class="eyebrow">Control de turno</p>
                 <h2 class="flex items-center gap-2">
                     <component
                         :is="register.shift ? LockKeyholeOpen : LockKeyhole"
-                    />{{
-                        register.shift
-                            ? "Caja abierta · #" + register.shift.id
-                            : "Caja cerrada"
-                    }}
+                    /> Turno de caja
                 </h2>
+                <span class="pill mt-2" :class="register.shift ? 'lista' : 'pendiente'">{{ register.shift ? `Abierto · #${register.shift.id}` : 'Cerrado' }}</span>
             </div>
+        </div>
+        <template v-if="register.shift">
+            <dl class="register-cash">
+                <dt>Efectivo que debe haber en caja</dt>
+                <dd>{{ money(register.expected_cash) }}</dd>
+                <div><dt>Fondo inicial</dt><dd>{{ money(register.shift.opening_cash) }}</dd></div>
+            </dl>
+            <dl v-if="Object.keys(register.net_by_method).length" class="register-methods">
+                <div v-for="(v, k) in register.net_by_method" :key="k">
+                    <dt>{{ paymentLabels[k as PaymentMethod] }} · neto</dt><dd>{{ money(v) }}</dd>
+                </div>
+            </dl>
+        </template>
+        <p v-else class="muted mt-3">Abre un turno para cobrar y registrar movimientos.</p>
+        <div v-if="!mode" class="mt-4">
             <Button
                 :disabled="busy"
                 :variant="register.shift ? 'outline' : 'default'"
                 @click="begin"
                 >{{
-                    register.shift ? "Cerrar y arquear" : "Abrir caja"
+                    register.shift ? "Contar efectivo y cerrar" : "Abrir turno"
                 }}</Button
             >
         </div>
-        <div v-if="register.shift" class="flex flex-wrap gap-2">
-            <span class="pill"
-                ><Banknote :size="16" /> Fondo
-                {{ money(register.shift.opening_cash) }}</span
-            ><span class="pill lista"
-                >Efectivo esperado {{ money(register.expected_cash) }}</span
-            ><span
-                class="pill"
-                v-for="(v, k) in register.net_by_method"
-                :key="k"
-                ><Wallet :size="14" />Neto
-                {{ paymentLabels[k as PaymentMethod] }}: {{ money(v) }}</span
-            >
-        </div>
-        <p v-else class="hint">
-            Abre un turno para cobrar, pagar sueldos o registrar movimientos.
-        </p>
-        <p v-if="register.last_closed" class="muted mt-2">
+        <p v-if="!register.shift && register.last_closed" class="muted mt-3">
             Último cierre #{{ register.last_closed.id }} · Contado
             {{ money(register.last_closed.counted_cash) }} · Diferencia
             {{

@@ -1,17 +1,27 @@
 <script setup>
-import { ref } from "vue";
-import { Users, Plus, CalendarClock, Banknote, Pencil } from "lucide-vue-next";
+import { computed, ref } from "vue";
+import { Plus, CalendarClock, Banknote, Check, Pencil } from "lucide-vue-next";
 import { money } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
 import Modal from "../../components/Modal.vue";
 import Button from "../../components/ui/Button.vue";
-import SplitPayment from "../finance/SplitPayment.vue";
-import { sumParts } from "../finance/payments";
-const payee = ref(null),
-    payments = ref([]),
-    shiftId = ref(null);
-const { state, admin, busy, repos, run, today } = useWorkspace();
-const tab = ref("Empleados"),
+import LifecycleActions from "../../components/LifecycleActions.vue";
+import LifecycleDialog from "../../components/LifecycleDialog.vue";
+import PayrollAgenda from "./PayrollAgenda.vue";
+import PayrollHistory from "./PayrollHistory.vue";
+import SalaryPaymentDialog from "./SalaryPaymentDialog.vue";
+import { hasScheduledPay, payrollDate } from "./payroll";
+const payee = ref(null);
+const { state, user, admin, busy, repos, run, today, page, offline, refresh } = useWorkspace();
+const payrollToday = computed(() => state.payroll?.today ?? today);
+const historyEmployee = ref("");
+const lastPayment = ref(null);
+const confirmation = ref(null);
+const employeeFilter = ref("current");
+const profiles = computed(() => state.employees.filter((p) => employeeFilter.value === "current" ? p.status !== "archived" : p.status === employeeFilter.value));
+const statuses = { active: "Activo", suspended: "Suspendido", archived: "Baja" };
+const actions = { active: "Reactivar", suspended: "Suspender", archived: "Dar de baja" };
+const tab = ref("Sueldos"),
     modal = ref(""),
     person = ref(null),
     form = ref({});
@@ -19,29 +29,36 @@ function open(mode, p = null) {
     modal.value = mode;
     person.value = p;
     form.value = {
-        name: "",
-        email: "",
-        role: "mesero",
+        name: p?.name ?? "",
+        email: p?.email ?? "",
+        role: p?.role ?? "mesero",
         password: "",
         amount: p?.terms?.amount / 100 || "",
         frequency: p?.terms?.frequency || "semanal",
-        due_on: p?.terms?.due_on || today,
+        due_on: hasScheduledPay(p ?? {}) ? p.terms.due_on : (p?.archived_on ?? payrollToday.value),
         starts_at: today + "T08:00",
         ends_at: today + "T17:00",
         reason: "",
     };
 }
+function confirmStatus(person, status) {
+    const descriptions = {
+        active: "El empleado podrá volver a iniciar sesión con su rol actual.",
+        suspended: "Se cerrará su acceso. Otro cocinero podrá continuar las comandas en preparación que tenía asignadas. Los pagos mantienen su calendario.",
+        archived: "Se cerrará su acceso de forma definitiva. Se conservará su historial y se podrán registrar pagos pendientes hasta la fecha de baja.",
+    };
+    confirmation.value = { person, status, description: descriptions[status] };
+}
+async function applyStatus() {
+    const { person, status } = confirmation.value;
+    if (await run(() => repos.staff.status(person.id, status), "Estado de la cuenta actualizado")) confirmation.value = null;
+}
 async function save() {
     let command;
     const f = form.value;
-    if (modal.value === "Nuevo empleado") {
-        command = () =>
-            repos.staff.create({
-                name: f.name,
-                email: f.email,
-                password: f.password,
-                role: f.role,
-            });
+    if (["Nuevo empleado", "Editar empleado"].includes(modal.value)) {
+        const data = { name: f.name, email: f.email, role: f.role, ...(f.password ? { password: f.password } : {}) };
+        command = () => person.value ? repos.staff.update(person.value.id, data) : repos.staff.create(data);
     } else if (modal.value === "Condiciones de pago") {
         command = () =>
             repos.staff.terms(person.value.id, {
@@ -59,28 +76,22 @@ async function save() {
     }
     if (await run(command, "Cambios guardados")) modal.value = "";
 }
-async function pay(p) {
-    payee.value = p;
-    shiftId.value = state.register?.shift?.id;
-    payments.value = [];
+function viewHistory(employee = "") {
+    historyEmployee.value = employee;
+    tab.value = "Historial de pagos";
 }
-async function submitPay() {
-    if (
-        await run(
-            () =>
-                repos.staff.pay(payee.value, {
-                    shift_id: shiftId.value,
-                    payments: payments.value,
-                }),
-            "Sueldo pagado y registrado en caja",
-        )
-    )
-        payee.value = null;
+function pay(p) {
+    payee.value = p;
+}
+function paid(result) {
+    const person = payee.value;
+    if (!person) return;
+    payee.value = null;
+    lastPayment.value = { employee: person.id, name: person.name, amount: result.net_amount, next: result.next_due_on };
 }
 </script>
 <template>
     <section>
-        <p class="eyebrow section-tag"><span /> Gestión de personal</p>
         <div class="page-title">
             <div>
                 <h1>Equipo<span>.</span></h1>
@@ -93,17 +104,50 @@ async function submitPay() {
                 ><Plus />Nuevo empleado</Button
             >
         </div>
-        <div class="chips">
+        <div class="chips mb-4" role="group" aria-label="Secciones de equipo">
             <button
-                v-for="t in ['Empleados', 'Tiempo libre', 'Pagos realizados']"
+                v-for="t in ['Sueldos', 'Historial de pagos', 'Empleados', 'Tiempo libre']"
+                :key="t"
                 :class="{ on: tab === t }"
-                @click="tab = t"
+                :aria-pressed="tab === t"
+                @click="t === 'Historial de pagos' ? viewHistory() : (tab = t)"
             >
                 {{ t }}
             </button>
         </div>
-        <div class="team-grid" v-if="tab === 'Empleados'">
-            <article class="panel person" v-for="p in state.employees">
+        <div v-if="lastPayment && tab !== 'Historial de pagos'" class="payroll-banner payroll-confirmation">
+            <p><strong><Check :size="16" />{{ lastPayment.amount === 0 ? 'Liquidado sin desembolso' : 'Pago registrado' }}: {{ lastPayment.name }} · {{ money(lastPayment.amount) }}</strong><br />
+                {{ lastPayment.next ? `Próximo vencimiento: ${payrollDate(lastPayment.next)}.` : 'No quedan vencimientos programados hasta la fecha de baja.' }}
+            </p>
+            <Button size="sm" variant="outline" @click="viewHistory(lastPayment.employee)">Ver en historial</Button>
+        </div>
+        <div v-if="tab === 'Sueldos' && offline && state.payrollRevision === undefined" class="panel padded">
+            <p class="error" role="alert">No se pudo cargar la agenda de sueldos.</p>
+            <Button variant="outline" @click="refresh()">Reintentar</Button>
+        </div>
+        <PayrollAgenda
+            v-else-if="tab === 'Sueldos'"
+            :employees="state.employees"
+            :today="payrollToday"
+            :shift-open="!!state.register?.shift"
+            :busy="busy || offline"
+            :loading="state.payrollRevision === undefined"
+            @pay="pay"
+            @history="viewHistory"
+            @employees="tab = 'Empleados'"
+            @register="page = 'Caja'"
+        />
+        <PayrollHistory v-else-if="tab === 'Historial de pagos'" v-model="historyEmployee" />
+        <div v-else-if="tab === 'Empleados'">
+            <p v-if="!admin" class="muted mb-3">La edición de cuentas y los cambios de acceso los realiza Administración.</p>
+            <select v-model="employeeFilter" aria-label="Filtrar empleados por estado">
+                <option value="current">Activos y suspendidos</option>
+                <option value="active">Activos</option>
+                <option value="suspended">Suspendidos</option>
+                <option value="archived">Bajas</option>
+            </select>
+            <div v-if="profiles.length" class="team-grid">
+            <article class="panel person" v-for="p in profiles" :key="p.id">
                 <div class="person-head">
                     <div class="avatar">
                         {{
@@ -120,50 +164,59 @@ async function submitPay() {
                     </div>
                 </div>
                 <p>{{ p.email }}</p>
+                <span class="pill" :class="p.status === 'active' ? 'servida' : p.status === 'suspended' ? 'pendiente' : 'anulada'">{{ statuses[p.status] }}</span>
+                <small v-if="p.archived_on" class="ml-2">{{ payrollDate(p.archived_on) }}</small>
                 <div class="term">
-                    <template v-if="p.terms"
+                    <template v-if="hasScheduledPay(p)"
                         ><b
                             >{{ money(p.terms.amount) }} ·
                             {{ p.terms.frequency }}</b
                         ><small
-                            >Próximo pago: {{ p.terms.due_on }}</small
+                            >Próximo vencimiento: {{ payrollDate(p.terms.due_on) }}</small
                         ></template
-                    ><template v-else>Sin sueldo definido</template>
+                    ><template v-else>{{ p.status === 'archived' ? 'Sin pagos programados hasta la baja' : 'Sin sueldo definido' }}</template>
                 </div>
                 <div class="action-row">
                     <Button
                         size="sm"
                         variant="outline"
                         @click="open('Condiciones de pago', p)"
-                        ><Pencil />Sueldo</Button
-                    ><Button
+                        ><Pencil />{{ p.status === 'archived' ? 'Pago final' : 'Sueldo' }}</Button
+                     ><Button size="sm" variant="outline" @click="viewHistory(p.id)">Ver historial</Button><Button
                         size="sm"
                         variant="outline"
+                        v-if="p.status !== 'archived'"
                         @click="open('Tiempo libre', p)"
                         ><CalendarClock />Permiso</Button
                     ><Button
-                        v-if="p.terms"
+                        v-if="hasScheduledPay(p)"
                         size="sm"
                         :disabled="
-                            busy ||
+                            busy || offline ||
                             !state.register?.shift ||
-                            p.terms.due_on > today
+                             p.terms.due_on > payrollToday
                         "
                         @click="pay(p)"
                         ><Banknote />Pagar</Button
                     >
                 </div>
+                <div v-if="admin && p.status !== 'archived'" class="action-row gap-2 mt-3 border-t border-(--border) pt-3">
+                    <Button size="sm" variant="outline" @click="open('Editar empleado', p)"><Pencil />Editar cuenta</Button>
+                    <LifecycleActions v-if="p.id !== user.id" final-archive :status="p.status" :disabled="busy" @change="confirmStatus(p, $event)" />
+                </div>
             </article>
+            </div>
+            <p v-else class="empty">No hay empleados con este estado.</p>
         </div>
         <section v-else class="panel">
             <header class="panel-head">
                 <div>
-                    <p class="eyebrow">Últimos 100 registros</p>
-                    <h2>{{ tab }}</h2>
+                    <h2>Tiempo libre</h2>
+                    <p class="muted">Últimos 100 registros</p>
                 </div>
             </header>
             <div class="table-scroll">
-                <table v-if="tab === 'Tiempo libre'">
+                <table>
                     <thead>
                         <tr>
                             <th>Empleado</th>
@@ -173,7 +226,7 @@ async function submitPay() {
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-for="l in state.leaves">
+                        <tr v-for="l in state.leaves" :key="l.id">
                             <td>{{ l.name }}</td>
                             <td>{{ l.starts_at.slice(0, 16) }}</td>
                             <td>{{ l.ends_at.slice(0, 16) }}</td>
@@ -181,68 +234,37 @@ async function submitPay() {
                         </tr>
                     </tbody>
                 </table>
-                <table v-else>
-                    <thead>
-                        <tr>
-                            <th>Empleado</th>
-                            <th>Vencimiento</th>
-                            <th>Pagado el</th>
-                            <th>Importe</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="p in state.payments">
-                            <td>{{ p.name }}</td>
-                            <td>{{ p.pay_date }}</td>
-                            <td>{{ p.created_at }}</td>
-                            <td>{{ money(-p.amount) }}</td>
-                        </tr>
-                    </tbody>
-                </table>
             </div>
             <p
-                v-if="
-                    !(tab === 'Tiempo libre' ? state.leaves : state.payments)
-                        .length
-                "
+                v-if="!state.leaves.length"
                 class="empty"
             >
                 Sin registros por ahora.
             </p>
         </section>
-        <p v-if="!state.register?.shift" class="hint mt-3">
-            Abre caja para registrar pagos de sueldos.
-        </p>
-        <Modal
+        <LifecycleDialog
+            v-if="confirmation"
+            :title="actions[confirmation.status]"
+            :name="confirmation.person.name"
+            :description="confirmation.description"
+            :destructive="confirmation.status === 'archived'"
+            :busy="busy"
+            @close="confirmation = null"
+            @confirm="applyStatus"
+        />
+        <SalaryPaymentDialog
             v-if="payee"
-            title="Pagar sueldo"
-            :eyebrow="payee.name"
+            :employee="payee"
             @close="payee = null"
-            ><p class="callout">
-                Vence {{ payee.terms.due_on }}
-                <b>{{ money(payee.terms.amount) }}</b>
-            </p>
-            <SplitPayment
-                v-model="payments"
-                :total="payee.terms.amount"
-            /><Button
-                class="w-full"
-                :disabled="
-                    busy ||
-                    shiftId !== state.register?.shift?.id ||
-                    sumParts(payments) !== payee.terms.amount
-                "
-                @click="submitPay"
-                >Confirmar pago</Button
-            ></Modal
-        >
+            @paid="paid"
+        />
         <Modal
             v-if="modal"
             :title="modal"
             :eyebrow="person?.name || 'Administración'"
             @close="modal = ''"
             ><form @submit.prevent="save">
-                <template v-if="modal === 'Nuevo empleado'"
+                 <template v-if="modal === 'Nuevo empleado' || modal === 'Editar empleado'"
                     ><label>Nombre<input v-model="form.name" required /></label
                     ><label
                         >Correo<input
@@ -250,15 +272,15 @@ async function submitPay() {
                             type="email"
                             required /></label
                     ><label
-                        >Contraseña inicial<input
+                         >{{ person ? 'Nueva contraseña (opcional)' : 'Contraseña inicial' }}<input
                             v-model="form.password"
                             type="password"
                             minlength="12"
                             maxlength="72"
-                            required
+                             :required="!person"
                             autocomplete="new-password" /></label
                     ><label
-                        >Rol<select v-model="form.role">
+                         >Rol<select v-model="form.role" :disabled="person?.id === user.id">
                             <option
                                 v-for="r in [
                                     'mesero',
@@ -294,8 +316,9 @@ async function submitPay() {
                         </select></label
                     ><label
                         >Próximo vencimiento<input
-                            v-model="form.due_on"
-                            type="date"
+                             v-model="form.due_on"
+                             type="date"
+                             :max="person?.archived_on || undefined"
                             required /></label></template
                 ><template v-else
                     ><p class="hint">

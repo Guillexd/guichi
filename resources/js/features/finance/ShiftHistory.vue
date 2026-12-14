@@ -61,8 +61,8 @@ async function inspect(shift: Shift) {
     <section class="panel mb-5">
         <header class="panel-head">
             <div>
-                <p class="eyebrow">Cierres anteriores</p>
-                <h2><History :size="20" /> Historial de caja</h2>
+                <h2 class="flex items-center gap-2"><History :size="20" /> Cierres de turno</h2>
+                <p class="muted">Consulta el conteo de efectivo y los movimientos de cada turno cerrado.</p>
             </div>
             <span class="pill">{{ history.length }}</span>
         </header>

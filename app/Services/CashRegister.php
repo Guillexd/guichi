@@ -9,9 +9,9 @@ class CashRegister
 {
     public const METHODS = ['efectivo', 'yape', 'plin', 'billetera'];
 
-    public static function paymentRules(): array
+    public static function paymentRules(bool $allowEmpty = false): array
     {
-        return ['shift_id' => 'required|integer|min:1', 'payments' => 'required|array|min:1|max:4', 'payments.*' => 'required|array:method,amount', 'payments.*.method' => 'required|distinct|in:'.implode(',', self::METHODS), 'payments.*.amount' => 'required|integer|min:1|max:2147483647'];
+        return ['shift_id' => 'required|integer|min:1', 'payments' => $allowEmpty ? 'present|array|max:4' : 'required|array|min:1|max:4', 'payments.*' => 'required|array:method,amount', 'payments.*.method' => 'required|distinct|in:'.implode(',', self::METHODS), 'payments.*.amount' => 'required|integer|min:1|max:2147483647'];
     }
 
     private function lockedShift(): ?int
@@ -133,7 +133,10 @@ class CashRegister
         if (array_sum(array_column($payments, 'amount')) !== abs($entry['amount'])) {
             throw ValidationException::withMessages(['payments' => 'Los importes por medio deben sumar exactamente el total.']);
         }
-        $id = DB::table('cash_entries')->insertGetId($entry + ['shift_id' => $shift, 'created_at' => now(), 'payment_method' => count($payments) === 1 ? $payments[0]['method'] : 'mixto']);
+        $method = match (count($payments)) {
+            0 => null, 1 => $payments[0]['method'], default => 'mixto'
+        };
+        $id = DB::table('cash_entries')->insertGetId($entry + ['shift_id' => $shift, 'created_at' => now(), 'payment_method' => $method]);
         foreach ($payments as $part) {
             DB::table('payment_parts')->insert(['entry_id' => $id, 'method' => $part['method'], 'amount' => ($entry['amount'] < 0 ? -1 : 1) * $part['amount']]);
         }

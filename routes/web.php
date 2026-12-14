@@ -20,6 +20,7 @@ Route::prefix('api/v1')->middleware(['auth', RoleMiddleware::using('mesero|cocin
     Route::middleware(RoleMiddleware::using('mesero|administrador'))->group(function () {
         Route::post('visits', [ServiceController::class, 'open']);
         Route::post('visits/{visit}/join', [ServiceController::class, 'join']);
+        Route::post('visits/{visit}/split', [ServiceController::class, 'split'])->whereNumber('visit');
         Route::post('visits/{visit}/tickets', [ServiceController::class, 'ticket']);
         Route::put('visits/{visit}/tickets/{ticket}', [ServiceController::class, 'ticket']);
         Route::post('tickets/{ticket}/{action}', [ServiceController::class, 'advance'])->where('action', 'serve');
@@ -35,16 +36,27 @@ Route::prefix('api/v1')->middleware(['auth', RoleMiddleware::using('mesero|cocin
         Route::post('receipts/{visit}/send', [SaleNoteController::class, 'send'])->whereNumber('visit')->middleware('throttle:10,1');
         Route::post('cash', [OfficeController::class, 'cash']);
         Route::get('staff', [OfficeController::class, 'staff']);
+        Route::get('staff/payments', [OfficeController::class, 'salaryHistory']);
         Route::put('staff/{employee}/terms', [OfficeController::class, 'terms']);
+        Route::get('staff/{employee}/pay', [OfficeController::class, 'payPreview']);
         Route::post('staff/{employee}/pay', [OfficeController::class, 'pay']);
         Route::post('staff/{employee}/leave', [OfficeController::class, 'leave']);
     });
     Route::middleware(RoleMiddleware::using('administrador'))->group(function () {
         Route::get('inventory', [ServiceController::class, 'inventory']);
+        Route::post('menu-categories', [ServiceController::class, 'menuCategory']);
+        Route::put('menu-categories/{category}', [ServiceController::class, 'menuCategory'])->whereNumber('category');
+        Route::delete('menu-categories/{category}', [ServiceController::class, 'deleteMenuCategory'])->whereNumber('category');
         Route::post('tables', [ServiceController::class, 'addTable']);
         Route::post('ingredients', [ServiceController::class, 'ingredient']);
-        Route::post('ingredients/{ingredient}/stock', [ServiceController::class, 'stock']);
+        Route::put('ingredients/{ingredient}', [ServiceController::class, 'ingredient'])->whereNumber('ingredient');
+        Route::patch('ingredients/{ingredient}/status', [ServiceController::class, 'ingredientStatus'])->whereNumber('ingredient');
+        Route::post('ingredients/{ingredient}/stock', [ServiceController::class, 'stock'])->whereNumber('ingredient');
         Route::post('products', [ServiceController::class, 'product']);
+        Route::put('products/{product}', [ServiceController::class, 'product'])->whereNumber('product');
+        Route::patch('products/{product}/status', [ServiceController::class, 'productStatus'])->whereNumber('product');
         Route::post('staff', [OfficeController::class, 'employee']);
+        Route::put('staff/{employee}', [OfficeController::class, 'updateEmployee'])->whereNumber('employee');
+        Route::patch('staff/{employee}/status', [OfficeController::class, 'employeeStatus'])->whereNumber('employee');
     });
 });

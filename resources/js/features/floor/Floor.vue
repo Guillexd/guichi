@@ -17,6 +17,7 @@ import {
     BellRing,
     VolumeX,
     GripVertical,
+    Unlink2,
 } from "lucide-vue-next";
 import { money, fmtTable, statusText, time } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
@@ -26,6 +27,7 @@ import Button from "../../components/ui/Button.vue";
 import Modal from "../../components/Modal.vue";
 import OrderEditor from "../orders/OrderEditor.vue";
 import NewTable from "./NewTable.vue";
+import SplitTableDialog from "./SplitTableDialog.vue";
 import TablePaymentDialog from "../finance/TablePaymentDialog.vue";
 import TransferPreview from "../../components/TransferPreview.vue";
 import { vServicePulse } from "../../shared/servicePulse";
@@ -103,6 +105,11 @@ const balance = computed(
     () => total.value - history.value.reduce((s, i) => s + i.amount, 0),
 );
 const paymentBill = ref(null);
+const splitting = ref(null);
+const group = computed(() => table.value?.visit_id ? state.tables.filter((item) => item.visit_id === table.value.visit_id) : []);
+function startSplit() {
+    splitting.value = { table: { ...table.value }, group: group.value.map((item) => ({ ...item })), tickets: tickets.value.map((ticket) => ({ ...ticket })) };
+}
 function showPayment() {
     const visit = table.value.visit_id;
     paymentBill.value = {
@@ -150,7 +157,7 @@ async function open() {
     await run(() => repos.floor.open([table.value.id]), "Mesa abierta");
 }
 function edit(ticket = null) {
-    editing.value = { visit: table.value.visit_id, ticket };
+    editing.value = { visit: table.value.visit_id, ticket, tableId: table.value.id };
 }
 async function merge() {
     const [id, visit] = JSON.parse(join.value);
@@ -185,7 +192,6 @@ async function handoff() {
 </script>
 <template>
     <section>
-        <p class="eyebrow section-tag"><span /> Operación en sala</p>
         <header class="page-title">
             <div>
                 <h1>Plano del salón<span>.</span></h1>
@@ -225,7 +231,6 @@ async function handoff() {
         <section class="panel">
             <header class="panel-head">
                 <div>
-                    <p class="eyebrow">Distribución de mesas</p>
                     <h2>Mapa de atención</h2>
                 </div>
                 <select v-model="filter" aria-label="Filtrar mesas por estado">
@@ -363,7 +368,7 @@ async function handoff() {
         />
         <NewTable v-if="creating" @close="creating = false" />
         <Modal
-            v-if="table && !editing && !paymentBill"
+            v-if="table && !editing && !paymentBill && !splitting"
             :title="
                 'Mesa ' +
                 (table.visit_id
@@ -418,8 +423,10 @@ async function handoff() {
                         ><Plus />Nueva comanda</Button
                     ><Button variant="outline" @click="showJoin = !showJoin"
                         ><Link2 />Unir mesas</Button
-                    >
-                </div>
+                     >
+                    <Button v-if="group.length > 1 && !history.length" :disabled="busy" variant="outline" @click="startSplit"><Unlink2 />Separar mesa {{ fmtTable(table.number) }}</Button>
+                 </div>
+                <p v-if="service && group.length > 1 && history.length && !table.sent_to_register_at" class="hint mt-2">Esta cuenta tiene abonos y no se puede separar.</p>
                 <div
                     class="inline-form"
                     v-if="showJoin && !table.sent_to_register_at"
@@ -515,7 +522,8 @@ async function handoff() {
                     La gerencia o administración cierra la cuenta en caja.
                 </p></template
             ></Modal
-        ><OrderEditor v-if="editing" v-bind="editing" @close="editing = null" />
+         ><OrderEditor v-if="editing" v-bind="editing" @close="editing = null" />
+        <SplitTableDialog v-if="splitting" v-bind="splitting" @close="splitting = null" @done="splitting = null" />
         <TablePaymentDialog
             v-if="paymentBill"
             :bill="paymentBill"

@@ -10,11 +10,13 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
         service = admin || user?.role === "mesero",
         office = admin || user?.role === "gerente",
         kitchen = admin || user?.role === "cocinero";
+    const restaurantDate = new Intl.DateTimeFormat("sv-SE", { timeZone: boot.timezone ?? "America/Lima" });
     const page = ref(user?.role === "cocinero" ? "Cocina" : "Salón"),
         date = ref(today),
         notice = ref(null),
         live = ref(false),
         busy = ref(false),
+        initialLoading = ref(true),
         offline = ref(false),
         sound = ref(true);
     const state = reactive(
@@ -25,13 +27,13 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
                 "tickets",
                 "products",
                 "ingredients",
+                "menuCategories",
                 "movements",
                 "days",
                 "entries",
                 "top",
                 "employees",
                 "leaves",
-                "payments",
                 "history",
             ].map((k) => [k, []]),
         ),
@@ -46,6 +48,9 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
             ? pendingAccounts(state.tables, state.tickets, state.installments)
             : [],
     );
+    const payrollDue = computed(() => office && state.payroll
+        ? state.payroll.overdue + state.payroll.dueToday
+        : 0);
     const signals = reactive({ tickets: {}, visits: {}, bills: {} });
     const announcements=ref([]);
     let sequence = 0;
@@ -98,10 +103,22 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
                 board.tickets,
             );
             const oldBills = new Set(registerQueue.value.map((b) => b.id));
+            const previousPayroll = state.payroll;
             const wasLoaded = loaded;
             Object.assign(state, board, extra);
             loaded = true;
             offline.value = false;
+            if (office && board.payroll && payrollDue.value && (
+                previousPayroll?.today !== board.payroll.today ||
+                board.payroll.dueToday > (previousPayroll?.dueToday ?? 0) ||
+                board.payroll.overdue > (previousPayroll?.overdue ?? 0)
+            )) {
+                const details = [
+                    board.payroll.overdue ? `${board.payroll.overdue} en atraso` : null,
+                    board.payroll.dueToday ? `${board.payroll.dueToday} para hoy` : null,
+                ].filter(Boolean).join(" y ");
+                announce("salary", "Sueldos por pagar", `${details}. Revisa la agenda en Equipo.`);
+            }
             // Cada aviso se enruta a la estación que debe actuar, no a todo el equipo.
             const station = { new: kitchen, edited: kitchen, ready: service };
             for (const event of events) {
@@ -129,6 +146,8 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
                 offline.value = true;
                 tell(e.message, true);
             }
+        } finally {
+            if (n === serial) initialLoading.value = false;
         }
     }
     async function run(operation, message) {
@@ -182,6 +201,7 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
         notice,
         live,
         busy,
+        initialLoading,
         offline,
         sound,
         state,
@@ -192,13 +212,16 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
         toggleSound,
         unlockSound,
         registerQueue,
+        payrollDue,
         signals,
         announcements,dismissAnnouncement,
         pending: computed(
             () => state.tickets.filter((t) => t.status === "pendiente").length,
         ),
         connect: () => {
-            const stop = subscribe(refresh, (v) => (live.value = v));
+            const stop = subscribe(refresh, (v) => (live.value = v), () =>
+                offline.value || (office && state.payroll?.today && state.payroll.today !== restaurantDate.format(new Date())),
+            );
             return () => {
                 stop();
                 timers.forEach(clearTimeout);

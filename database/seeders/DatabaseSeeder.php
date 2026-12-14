@@ -43,7 +43,10 @@ class DatabaseSeeder extends Seeder
                 if (DB::table('products')->where('name', $name)->exists()) {
                     continue;
                 }
-                $product = DB::table('products')->insertGetId(compact('name', 'category', 'price'));
+                DB::table('menu_categories')->insertOrIgnore(['name' => $category]);
+                $categoryRow = DB::table('menu_categories')->where('name', $category)->first();
+                $category = $categoryRow->name;
+                $product = DB::table('products')->insertGetId(compact('name', 'category', 'price') + ['category_id' => $categoryRow->id]);
                 foreach ($parts as $part => $quantity) {
                     DB::table('recipes')->insert(['product_id' => $product, 'ingredient_id' => $ids[$part], 'quantity' => $quantity]);
                 }

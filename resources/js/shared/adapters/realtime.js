@@ -1,15 +1,16 @@
 import Echo from "laravel-echo";
 import Pusher from "pusher-js";
 
-export function subscribe(refresh, onConnection) {
+let activeEcho;
+export const socketId = () => activeEcho?.socketId();
+
+export function subscribe(refresh, onConnection, needsRecovery = () => false) {
     let subscribed = false;
     const setConnected = (value) => {
         subscribed = value;
         onConnection(value);
     };
-    let echo,
-        debounce,
-        next = 0;
+    let echo, debounce;
     const sync = () => {
         clearTimeout(debounce);
         debounce = setTimeout(refresh, 80);
@@ -36,6 +37,7 @@ export function subscribe(refresh, onConnection) {
                 },
             },
         });
+        activeEcho = echo;
         echo.private("restaurant")
             .subscribed(() => {
                 setConnected(true);
@@ -48,15 +50,7 @@ export function subscribe(refresh, onConnection) {
         });
     }
     const clock = setInterval(() => {
-        if (
-            !document.hidden &&
-            (echo?.connector?.pusher?.connection?.state !== "connected" ||
-                !subscribed ||
-                Date.now() >= next)
-        ) {
-            next = Date.now() + 45000;
-            sync();
-        }
+        if (!document.hidden && (!subscribed || needsRecovery())) sync();
     }, 5000);
     const visible = () => {
         if (!document.hidden) sync();
@@ -64,6 +58,7 @@ export function subscribe(refresh, onConnection) {
     document.addEventListener("visibilitychange", visible);
     return () => {
         echo?.disconnect();
+        if (activeEcho === echo) activeEcho = undefined;
         clearInterval(clock);
         clearTimeout(debounce);
         document.removeEventListener("visibilitychange", visible);

@@ -1,21 +1,19 @@
 <script setup>
-import { onMounted, onUnmounted, watch, computed } from "vue";
+import { onMounted, onUnmounted, watch, computed, nextTick, ref } from "vue";
 import {
-    Coffee,
     LayoutGrid,
     ChefHat,
     Package,
     Wallet,
     Users,
     LogOut,
-    Radio,
     CircleAlert,
     Check,
     Menu,
-    Volume2,VolumeX,
+    Volume2,
+    VolumeX,
     X,
 } from "lucide-vue-next";
-import { ref } from "vue";
 import { useWorkspace } from "./shared/context";
 import Login from "./features/session/Login.vue";
 import Floor from "./features/floor/Floor.vue";
@@ -23,7 +21,9 @@ import Kitchen from "./features/kitchen/Kitchen.vue";
 import Inventory from "./features/inventory/Inventory.vue";
 import Finance from "./features/finance/Finance.vue";
 import Staff from "./features/staff/Staff.vue";
-import ServiceAnnouncements from './components/ServiceAnnouncements.vue';
+import ServiceAnnouncements from "./components/ServiceAnnouncements.vue";
+import AppSkeleton from "./components/AppSkeleton.vue";
+import { installGuichi, installPrompt } from "./shared/pwa";
 const {
     user,
     admin,
@@ -32,10 +32,15 @@ const {
     page,
     pending,
     registerQueue,
+    payrollDue,
     live,
     offline,
+    initialLoading,
     notice,
-    announcements,dismissAnnouncement,sound,toggleSound,
+    announcements,
+    dismissAnnouncement,
+    sound,
+    toggleSound,
     unlockSound,
     refresh,
     connect,
@@ -44,6 +49,63 @@ const {
     date,
 } = useWorkspace();
 const mobile = ref(false);
+const compact = ref(false);
+const menuTrigger = ref(null);
+const menuClose = ref(null);
+const sidebar = ref(null);
+const workspace = ref(null);
+const instantView = ref(false);
+const instantMenu = ref(false);
+let mobileViewport;
+
+function resetMenu(event) {
+    compact.value = event.matches;
+    if (!event.matches) mobile.value = false;
+}
+
+async function openMenu(event) {
+    instantMenu.value = event.detail === 0;
+    mobile.value = true;
+    await nextTick();
+    menuClose.value?.focus();
+}
+
+async function closeMenu(restoreFocus = true) {
+    mobile.value = false;
+    if (!restoreFocus) return;
+    await nextTick();
+    menuTrigger.value?.focus();
+}
+
+function onMenuKey(event) {
+    if (!mobile.value) return;
+    if (event.key === "Escape") {
+        event.preventDefault();
+        instantMenu.value = true;
+        closeMenu();
+    }
+    if (event.key !== "Tab") return;
+    const buttons = sidebar.value.querySelectorAll("button:not([disabled])");
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (event.shiftKey ? event.target === first : event.target === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+    }
+}
+
+async function selectPage(name, event) {
+    const wasMobile = mobile.value;
+    instantView.value = event.detail === 0;
+    if (wasMobile && instantView.value) instantMenu.value = true;
+    page.value = name;
+    closeMenu(false);
+    if (wasMobile || instantView.value) {
+        await nextTick();
+        if (wasMobile) menuTrigger.value?.focus({ preventScroll: true });
+        else workspace.value?.focus({ preventScroll: true });
+    }
+}
 const pages = [
     ["Salón", LayoutGrid, user?.role !== "cocinero"],
     ["Cocina", ChefHat, kitchen],
@@ -76,6 +138,9 @@ let disconnect;
 const primeAudio = () => unlockSound();
 onMounted(() => {
     if (user) {
+        mobileViewport = window.matchMedia("(max-width: 740px)");
+        resetMenu(mobileViewport);
+        mobileViewport.addEventListener("change", resetMenu);
         window.addEventListener("pointerdown", primeAudio, { passive: true });
         window.addEventListener("keydown", primeAudio);
         unlockSound();
@@ -84,6 +149,7 @@ onMounted(() => {
     }
 });
 onUnmounted(() => {
+    mobileViewport?.removeEventListener("change", resetMenu);
     window.removeEventListener("pointerdown", primeAudio);
     window.removeEventListener("keydown", primeAudio);
     disconnect?.();
@@ -104,13 +170,38 @@ async function logout() {
 <template>
     <Login v-if="!user" />
     <div v-else class="app-shell">
-        <button
-            v-if="mobile"
-            class="nav-backdrop"
-            aria-label="Cerrar navegación"
-            @click="mobile = false"
-        />
-        <aside class="sidebar" :class="{ open: mobile }">
+        <Transition name="nav-scrim" :css="!instantMenu">
+            <div
+                v-if="mobile"
+                class="nav-backdrop"
+                aria-hidden="true"
+                @click="closeMenu()"
+            />
+        </Transition>
+        <aside
+            id="app-sidebar"
+            ref="sidebar"
+            class="sidebar"
+            :class="{ open: mobile, 'instant-menu': instantMenu }"
+            :inert="compact && !mobile"
+            :role="mobile ? 'dialog' : undefined"
+            :aria-modal="mobile ? 'true' : undefined"
+            :aria-label="mobile ? 'Navegación' : undefined"
+            @keydown="onMenuKey"
+        >
+            <button
+                v-if="mobile"
+                ref="menuClose"
+                type="button"
+                class="mobile-nav-close"
+                aria-label="Cerrar navegación"
+                @click="
+                    instantMenu = $event.detail === 0;
+                    closeMenu();
+                "
+            >
+                <X :size="19" />
+            </button>
             <div class="brand">
                 <img
                     class="brand-mark"
@@ -120,16 +211,13 @@ async function logout() {
             </div>
             <div class="brand-caption">COCINA & CAFÉ</div>
             <div class="side-rule" />
-            <small class="nav-label">ESPACIO DE TRABAJO</small>
-            <nav>
+            <nav aria-label="Espacio de trabajo">
                 <button
                     v-for="[name, icon] in pages"
                     :key="name"
                     :class="{ selected: page === name }"
-                    @click="
-                        page = name;
-                        mobile = false;
-                    "
+                    :aria-current="page === name ? 'page' : undefined"
+                    @click="selectPage(name, $event)"
                 >
                     <component :is="icon" :size="18" />{{ name
                     }}<span
@@ -142,8 +230,14 @@ async function logout() {
                         aria-label="Cuentas por cobrar"
                         >{{ registerQueue.length }}</span
                     >
+                    <span
+                        v-if="name === 'Equipo' && payrollDue"
+                        class="nav-count payroll-count"
+                        :aria-label="`${payrollDue} ${payrollDue === 1 ? 'sueldo por pagar' : 'sueldos por pagar'}`"
+                    >{{ payrollDue }}</span>
                 </button>
             </nav>
+            <button v-if="installPrompt" class="install-app" type="button" @click="installGuichi">Instalar Guichi</button>
             <footer class="side-footer">
                 <div class="avatar">{{ initials }}</div>
                 <div>
@@ -159,12 +253,17 @@ async function logout() {
                 </button>
             </footer>
         </aside>
-        <div class="main-shell">
+        <div class="main-shell" :inert="mobile">
+            <a class="skip-link" href="#workspace">Ir al contenido</a>
             <header class="topbar">
                 <button
+                    ref="menuTrigger"
+                    type="button"
                     class="mobile-menu"
                     aria-label="Abrir menú"
-                    @click="mobile = true"
+                    :aria-expanded="mobile"
+                    aria-controls="app-sidebar"
+                    @click="openMenu"
                 >
                     <Menu /></button
                 ><span class="breadcrumb"
@@ -179,12 +278,23 @@ async function logout() {
                               : "Sincronización · 5 s"
                     }}</span
                 >
-                <button type="button" class="global-audio" :aria-pressed="sound" @click="toggleSound" :title="sound?'Silenciar avisos':'Activar sonido de avisos'"><component :is="sound?Volume2:VolumeX" :size="17"/>{{sound?'Sonido activo':'Activar sonido'}}</button>
+                <button
+                    type="button"
+                    class="global-audio"
+                    aria-label="Sonido de avisos"
+                    :aria-pressed="sound"
+                    :title="sound ? 'Silenciar avisos' : 'Activar sonido de avisos'"
+                    @click="toggleSound"
+                >
+                    <component :is="sound ? Volume2 : VolumeX" :size="17" />
+                    <span>{{ sound ? 'Sonido activo' : 'Activar sonido' }}</span>
+                </button>
             </header>
-            <main class="workspace">
-                <Transition name="fade" mode="out-in"
-                    ><component :is="components[page]" :key="page"
-                /></Transition>
+            <main id="workspace" ref="workspace" class="workspace" tabindex="-1">
+                <Transition name="workspace-view" :css="!instantView">
+                    <AppSkeleton v-if="initialLoading" />
+                    <component v-else :is="components[page]" :key="page" />
+                </Transition>
             </main>
         </div>
         <ServiceAnnouncements
@@ -193,17 +303,19 @@ async function logout() {
             @dismiss="dismissAnnouncement"
             @enable-sound="toggleSound"
         />
-        <div
-            v-if="notice"
-            class="toast"
-            :class="{ bad: notice.error }"
-            role="status"
-        >
-            <component :is="notice.error ? CircleAlert : Check" :size="18" />{{
-                notice.text
-            }}<button aria-label="Cerrar mensaje" @click="notice = null">
-                <X :size="14" />
-            </button>
-        </div>
+        <Transition name="notice">
+            <div
+                v-if="notice"
+                class="toast"
+                :class="{ bad: notice.error }"
+                role="status"
+            >
+                <component :is="notice.error ? CircleAlert : Check" :size="18" />
+                {{ notice.text }}
+                <button type="button" aria-label="Cerrar mensaje" @click="notice = null">
+                    <X :size="14" />
+                </button>
+            </div>
+        </Transition>
     </div>
 </template>
