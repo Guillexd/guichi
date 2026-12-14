@@ -4,16 +4,23 @@ import Pusher from "pusher-js";
 let activeEcho;
 export const socketId = () => activeEcho?.socketId();
 
-export function subscribe(refresh, onConnection, needsRecovery = () => false) {
-    let subscribed = false;
+export function subscribe(refresh, onConnection) {
     const setConnected = (value) => {
-        subscribed = value;
         onConnection(value);
     };
-    let echo, debounce;
-    const sync = () => {
-        clearTimeout(debounce);
-        debounce = setTimeout(refresh, 80);
+    let echo, debounce, initial, full = false;
+    const sections = new Set();
+    const sync = (updates) => {
+        if (!Array.isArray(updates) || updates.length === 0) full = true;
+        else updates.forEach((section) => sections.add(section));
+        if (debounce !== undefined) return;
+        debounce = setTimeout(() => {
+            const affected = full ? undefined : [...sections];
+            debounce = undefined;
+            full = false;
+            sections.clear();
+            refresh(affected);
+        }, 80);
     };
     const key = import.meta.env.VITE_REVERB_APP_KEY;
     if (key) {
@@ -40,27 +47,28 @@ export function subscribe(refresh, onConnection, needsRecovery = () => false) {
         activeEcho = echo;
         echo.private("restaurant")
             .subscribed(() => {
+                clearTimeout(initial);
                 setConnected(true);
                 sync();
             })
-            .listen(".updated", sync)
+            .listen(".updated", (event) => sync(event?.sections))
             .error(() => setConnected(false));
         echo.connector.pusher.connection.bind("state_change", ({ current }) => {
             if (current !== "connected") setConnected(false);
         });
+        initial = setTimeout(() => sync(), 250);
+    } else {
+        sync();
     }
-    const clock = setInterval(() => {
-        if (!document.hidden && (!subscribed || needsRecovery())) sync();
-    }, 5000);
-    const visible = () => {
-        if (!document.hidden) sync();
+    const restored = (event) => {
+        if (event.persisted) sync();
     };
-    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("pageshow", restored);
     return () => {
         echo?.disconnect();
         if (activeEcho === echo) activeEcho = undefined;
-        clearInterval(clock);
+        clearTimeout(initial);
         clearTimeout(debounce);
-        document.removeEventListener("visibilitychange", visible);
+        window.removeEventListener("pageshow", restored);
     };
 }

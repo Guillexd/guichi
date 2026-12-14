@@ -5,7 +5,7 @@
 ## Stack
 - Laravel 13 / PHP 8.3. Dev uses MySQL (`guichi_restaurante`); tests always use in-memory SQLite (`phpunit.xml`) and need no MySQL.
 - Vue 3 + Vite 8 + Tailwind 4 (`@tailwindcss/vite`, CSS-first in `resources/css/app.css`), shadcn-vue/Reka UI. Node 22.22+.
-- Reverb + Echo for realtime, with a 5 s polling fallback.
+- Reverb + Echo for realtime, with scoped updates and no polling fallback.
 - Money is integer cents, formatted as PEN. UI copy, routes and role names are Spanish. App timezone is `America/Lima`.
 
 ## Commands
@@ -19,8 +19,8 @@
 ## Architecture
 - All HTTP routes live in `routes/web.php`, including the `api/v1` group; there is no `routes/api.php`. Auth is session-based; Spatie roles are `mesero|cocinero|gerente|administrador`.
 - Domain rules live in `app/Services/` (`DiningRoom`, `CashRegister`, `RestaurantBoard`, `SaleNotes`). Controllers validate and delegate; return `app/Http/Resources` where one exists.
-- `NotifyRestaurant` wraps all `api/v1` routes and broadcasts `RestaurantUpdated` after any successful non-GET. Do not broadcast manually.
-- Frontend is vertical slices in `resources/js/features/*`, each with a `laravelRepository` port (finance is TS; the rest JS). `resources/js/app.ts` injects ports into `resources/js/app/workspace.js`, which owns polling/realtime and alerts. Keep logic pure and importable (the Node tests import it). Payments, the finance adapter and payment/shift components are strict TS; legacy JS has `checkJs` off.
+- State-changing `api/v1` routes declare affected sections in `NotifyRestaurant`; it broadcasts `RestaurantUpdated` after successful writes. Do not broadcast manually.
+- Frontend is vertical slices in `resources/js/features/*`, each with a `laravelRepository` port (finance is TS; the rest JS). `resources/js/app.ts` injects ports into `resources/js/app/workspace.js`, which owns realtime synchronization and alerts. Keep logic pure and importable (the Node tests import it). Payments, the finance adapter and payment/shift components are strict TS; legacy JS has `checkJs` off.
 - Vite output goes to `public/build` (gitignored); use `npm run dev` or `npm run build`.
 
 ## Invariants easy to break

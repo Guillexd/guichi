@@ -11,6 +11,9 @@ class RestaurantUpdated implements ShouldBroadcastNow
 {
     use Dispatchable, InteractsWithSockets;
 
+    /** @param list<string> $sections */
+    public function __construct(public array $sections = []) {}
+
     public function broadcastOn(): PrivateChannel
     {
         return new PrivateChannel('restaurant');
@@ -23,6 +26,6 @@ class RestaurantUpdated implements ShouldBroadcastNow
 
     public function broadcastWith(): array
     {
-        return [];
+        return ['sections' => $this->sections];
     }
 }

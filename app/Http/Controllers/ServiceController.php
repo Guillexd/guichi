@@ -19,9 +19,12 @@ class ServiceController extends Controller
 
     public function board(Request $request, RestaurantBoard $board, Payroll $payroll): BoardResource
     {
-        $snapshot = $board->snapshot();
-        if ($request->user()->hasAnyRole(['gerente', 'administrador'])) {
+        $data = $request->validate(['sections' => 'sometimes|required|array|list|max:4', 'sections.*' => 'required|in:service,catalog,shift,payroll|distinct']);
+        $sections = $data['sections'] ?? ['service', 'catalog', 'shift', 'payroll'];
+        $snapshot = $board->snapshot($sections, $request->user()->hasAnyRole(['mesero', 'gerente', 'administrador']));
+        if (in_array('payroll', $sections, true) && $request->user()->hasAnyRole(['gerente', 'administrador'])) {
             $snapshot['payroll'] = $payroll->reminders();
+            $snapshot['payrollNextAt'] = today()->addDay()->getTimestamp() * 1000;
         }
 
         return new BoardResource($snapshot);

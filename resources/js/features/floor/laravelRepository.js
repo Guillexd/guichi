@@ -1,5 +1,10 @@
 export const diningRepository = (api) => ({
-    snapshot: () => api("board"),
+    snapshot: (sections) => {
+        if (!sections) return api("board");
+        const params = new URLSearchParams();
+        sections.forEach((section) => params.append("sections[]", section));
+        return api(`board?${params}`);
+    },
     open: (tables) => api("visits", "POST", { tables }),
     join: (visit, table) =>
         api(`visits/${visit}/join`, "POST", {

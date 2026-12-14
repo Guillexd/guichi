@@ -2,6 +2,7 @@ import { ref, reactive, computed } from "vue";
 import { fmtTable } from "../shared/format.js";
 import { ticketActivity } from "../features/orders/activity.ts";
 import { pendingAccounts } from "../features/finance/register.js";
+import { changedSections } from "../shared/sync.js";
 
 /** The presenter consumes named repositories and notification ports; no HTTP or browser audio dependencies. */
 export function createWorkspace({ boot, repos, subscribe, chime }) {
@@ -10,7 +11,6 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
         service = admin || user?.role === "mesero",
         office = admin || user?.role === "gerente",
         kitchen = admin || user?.role === "cocinero";
-    const restaurantDate = new Intl.DateTimeFormat("sv-SE", { timeZone: boot.timezone ?? "America/Lima" });
     const page = ref(user?.role === "cocinero" ? "Cocina" : "Salón"),
         date = ref(today),
         notice = ref(null),
@@ -77,37 +77,66 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
             }, 5200),
         );
     }
-    let serial = 0,
-        loaded = false,
-        timer;
+    const boardSections = ["service", ...(service || office ? ["catalog", "shift"] : []), ...(office ? ["payroll"] : [])];
+    const viewSections = { Caja: "finance", Insumos: "inventory", Equipo: "staff" };
+    const pendingSections = new Set();
+    let running, loaded = false, timer, payrollTimer;
     function tell(text, error = false) {
         notice.value = { text, error };
         clearTimeout(timer);
         timer = setTimeout(() => (notice.value = null), error ? 9000 : 4500);
     }
-    async function refresh() {
-        const n = ++serial;
+    function refresh(sections) {
+        for (const section of sections ?? [...boardSections, ...Object.values(viewSections)]) pendingSections.add(section);
+        if (pendingSections.size && !running) {
+            running = Promise.resolve().then(async () => {
+                try {
+                    while (pendingSections.size) {
+                        const batch = [...pendingSections];
+                        pendingSections.clear();
+                        await synchronize(batch);
+                    }
+                } finally {
+                    running = undefined;
+                }
+            });
+        }
+        return running;
+    }
+    function refreshView() {
+        const section = viewSections[page.value];
+        if (section) return refresh([section]);
+    }
+    async function synchronize(sections) {
+        const boardNeeded = boardSections.filter((section) => sections.includes(section));
+        const screen = page.value;
+        const day = date.value;
+        const detail = viewSections[screen];
+        const loadDetail = sections.includes(detail) && repos[detail]?.snapshot;
+        if (!boardNeeded.length && !loadDetail) return;
         try {
-            const details = {
-                Caja: repos.finance,
-                Insumos: repos.inventory,
-                Equipo: repos.staff,
-            }[page.value];
             const [board, extra] = await Promise.all([
-                repos.floor.snapshot(),
-                details?.snapshot(date.value) || {},
+                boardNeeded.length ? repos.floor.snapshot(boardNeeded) : {},
+                loadDetail ? repos[detail].snapshot(day) : {},
             ]);
-            if (n !== serial) return;
-            const events = ticketActivity(
+            const events = Array.isArray(board.tickets) ? ticketActivity(
                 loaded ? state.tickets : null,
                 board.tickets,
-            );
+            ) : [];
             const oldBills = new Set(registerQueue.value.map((b) => b.id));
             const previousPayroll = state.payroll;
             const wasLoaded = loaded;
-            Object.assign(state, board, extra);
-            loaded = true;
+            Object.assign(state, board);
+            if (page.value === screen && date.value === day) Object.assign(state, extra);
+            if (Array.isArray(board.tickets)) loaded = true;
             offline.value = false;
+            if (board.payrollNextAt) {
+                clearTimeout(payrollTimer);
+                const delay = board.payrollNextAt - Date.now();
+                if (delay > 0) payrollTimer = setTimeout(() => {
+                    if (live.value) refresh(["payroll"]);
+                }, delay + 1000);
+            }
             if (office && board.payroll && payrollDue.value && (
                 previousPayroll?.today !== board.payroll.today ||
                 board.payroll.dueToday > (previousPayroll?.dueToday ?? 0) ||
@@ -142,12 +171,10 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
                 else if (station.ready && events.some(e => e.kind === 'ready')) chime.play('cocina');
             }
         } catch (e) {
-            if (n === serial) {
-                offline.value = true;
-                tell(e.message, true);
-            }
+            offline.value = true;
+            tell(e.message, true);
         } finally {
-            if (n === serial) initialLoading.value = false;
+            initialLoading.value = false;
         }
     }
     async function run(operation, message) {
@@ -155,11 +182,11 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
         busy.value = true;
         try {
             const result = await operation();
-            await refresh();
+            await refresh(result?.[changedSections]);
             tell(message);
             return result;
         } catch (e) {
-            await refresh();
+            if (e.status === 409) await refresh();
             tell(e.message, true);
             return null;
         } finally {
@@ -207,6 +234,7 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
         state,
         tableNames,
         refresh,
+        refreshView,
         run,
         tell,
         toggleSound,
@@ -219,14 +247,13 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
             () => state.tickets.filter((t) => t.status === "pendiente").length,
         ),
         connect: () => {
-            const stop = subscribe(refresh, (v) => (live.value = v), () =>
-                offline.value || (office && state.payroll?.today && state.payroll.today !== restaurantDate.format(new Date())),
-            );
+            const stop = subscribe(refresh, (v) => (live.value = v));
             return () => {
                 stop();
                 timers.forEach(clearTimeout);
                 timers.clear();
                 clearTimeout(timer);
+                clearTimeout(payrollTimer);
             };
         },
     };

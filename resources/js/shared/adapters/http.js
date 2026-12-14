@@ -1,3 +1,5 @@
+import { changedSections } from "../sync.js";
+
 export function createHttp(csrf, onSessionExpired, socketId = () => undefined) {
     const request = async (url, method = "GET", body) => {
         const socket = url.startsWith("/api/v1/") && method !== "GET" ? socketId() : undefined;
@@ -15,13 +17,20 @@ export function createHttp(csrf, onSessionExpired, socketId = () => undefined) {
         if ([401, 419].includes(response.status)) onSessionExpired();
         if (!response.ok) {
             const data = await response.json().catch(() => ({}));
-            throw new Error(
+            const error = new Error(
                 Object.values(data.errors || {}).flat()[0] ||
                     (response.status < 500 && data.message) ||
                     "No se pudo completar la operación.",
             );
+            error.status = response.status;
+            throw error;
         }
-        return response.json();
+        const data = await response.json();
+        if (url.startsWith("/api/v1/") && method !== "GET" && data && typeof data === "object") {
+            const sections = response.headers.get("X-Guichi-Sections") || "";
+            Object.defineProperty(data, changedSections, { value: sections.split(",").filter(Boolean) });
+        }
+        return data;
     };
     return {
         request,

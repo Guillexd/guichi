@@ -16,9 +16,16 @@ class BoardResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $canCollect = $request->user()->hasAnyRole(['mesero', 'gerente', 'administrador']);
-        $products = $request->user()->hasRole('administrador') ? $this->resource['products'] : $this->resource['products']->where('orderable', true)->values();
+        $data = $this->resource;
+        if (isset($data['tables'])) {
+            $data['tables'] = DiningTableResource::collection($data['tables']);
+            $data['tickets'] = TicketResource::collection($data['tickets']);
+        }
+        if (isset($data['products'])) {
+            $products = $request->user()->hasRole('administrador') ? $data['products'] : $data['products']->where('orderable', true)->values();
+            $data['products'] = ProductResource::collection($products);
+        }
 
-        return ['tables' => DiningTableResource::collection($this->resource['tables']), 'tickets' => TicketResource::collection($this->resource['tickets']), 'products' => ProductResource::collection($products), 'installments' => $this->when($canCollect, $this->resource['installments']), 'shiftId' => $this->when($canCollect, $this->resource['shiftId']), 'payroll' => $this->when(isset($this->resource['payroll']), fn () => $this->resource['payroll'])];
+        return $data;
     }
 }

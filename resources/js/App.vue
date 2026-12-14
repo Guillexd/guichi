@@ -10,6 +10,7 @@ import {
     CircleAlert,
     Check,
     Menu,
+    RefreshCw,
     Volume2,
     VolumeX,
     X,
@@ -43,6 +44,7 @@ const {
     toggleSound,
     unlockSound,
     refresh,
+    refreshView,
     connect,
     repos,
     tell,
@@ -144,7 +146,6 @@ onMounted(() => {
         window.addEventListener("pointerdown", primeAudio, { passive: true });
         window.addEventListener("keydown", primeAudio);
         unlockSound();
-        refresh();
         disconnect = connect();
     }
 });
@@ -156,7 +157,7 @@ onUnmounted(() => {
 });
 watch([page, date], () => {
     mobile.value = false;
-    refresh();
+    refreshView();
 });
 async function logout() {
     try {
@@ -269,15 +270,16 @@ async function logout() {
                 ><span class="breadcrumb"
                     >Operaciones &nbsp; / &nbsp;
                     <b>{{ sections[page] }}</b></span
-                ><span class="sync" :class="{ warn: !live || offline }"
+                ><span class="sync" :class="{ warn: !live || offline }" role="status"
                     ><i />{{
                         offline
-                            ? "Sin conexión"
+                             ? "Datos sin actualizar"
                             : live
                               ? "En vivo"
-                              : "Sincronización · 5 s"
+                               : "Sin tiempo real"
                     }}</span
                 >
+                <button v-if="!live || offline" class="global-audio" type="button" aria-label="Actualizar datos" title="Actualizar datos" @click="refresh()"><RefreshCw :size="16" /></button>
                 <button
                     type="button"
                     class="global-audio"

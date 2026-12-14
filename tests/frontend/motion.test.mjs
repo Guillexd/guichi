@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ticketActivity } from "../../resources/js/features/orders/activity.ts";
 import { createWorkspace } from "../../resources/js/app/workspace.js";
+import { changedSections } from "../../resources/js/shared/sync.js";
 
 const pending = { id: 7, visit_id: 1, status: "pendiente", version: 1 };
 const station = {
@@ -134,5 +135,40 @@ test("los avisos de sueldos son privados, silenciosos y no se repiten en cada re
         } finally {
             disconnect();
         }
+    }
+});
+
+test("los avisos simultáneos consultan solo los ámbitos afectados y la vista abierta", async () => {
+    const calls = [];
+    let receive;
+    const app = createWorkspace({
+        boot: { user: { role: "administrador" }, today: "2026-12-14" },
+        repos: {
+            floor: { snapshot: async (sections) => { calls.push(sections); return {}; } },
+            finance: { snapshot: async (date) => { calls.push(`caja:${date}`); return {}; } },
+            inventory: { snapshot: async () => { calls.push("inventario"); return {}; } },
+            staff: { snapshot: async () => { calls.push("equipo"); return {}; } },
+        },
+        subscribe: (refresh) => { receive = refresh; return () => {}; },
+        chime: { play() {} },
+    });
+    const disconnect = app.connect();
+    try {
+        await receive();
+        assert.deepEqual(calls.splice(0), [["service", "catalog", "shift", "payroll"]]);
+
+        app.page.value = "Caja";
+        await app.refreshView();
+        assert.deepEqual(calls.splice(0), ["caja:2026-12-14"]);
+        await Promise.all([receive(["service"]), receive(["catalog", "inventory"]), receive(["staff"])]);
+        assert.deepEqual(calls.splice(0), [["service", "catalog"]]);
+
+        await app.run(async () => ({ ok: true, [changedSections]: ["finance"] }), "Movimiento guardado");
+        assert.deepEqual(calls.splice(0), ["caja:2026-12-14"]);
+
+        await receive(); // Reconnect: reconcile the current screen and live data once.
+        assert.deepEqual(calls, [["service", "catalog", "shift", "payroll"], "caja:2026-12-14"]);
+    } finally {
+        disconnect();
     }
 });
