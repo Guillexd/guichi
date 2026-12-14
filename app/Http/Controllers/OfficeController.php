@@ -1,0 +1,140 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\User;
+use App\Services\CashRegister;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class OfficeController extends Controller
+{
+    public function __construct(private CashRegister $register) {}
+
+    public function openShift(Request $request): array
+    {
+        $data = $request->validate(['opening_cash' => 'required|integer|between:0,2147483647']);
+
+        return ['id' => $this->register->open($request->user()->id, $data['opening_cash'])];
+    }
+
+    public function closeShift(Request $request, int $shift): array
+    {
+        $data = $request->validate(['counted_cash' => 'required|integer|between:0,2147483647', 'expected_cash' => 'required|integer']);
+        $this->register->close($shift, $request->user()->id, $data['counted_cash'], $data['expected_cash']);
+
+        return ['ok' => true];
+    }
+
+    public function finance(Request $request): array
+    {
+        $data = $request->validate(['date' => 'nullable|date_format:Y-m-d']);
+        $day = CarbonImmutable::parse($data['date'] ?? today())->startOfDay();
+        $range = DB::table('cash_entries')->where('created_at', '>=', $day->subDays(6))->where('created_at', '<', $day->addDay());
+        $daily = (clone $range)->selectRaw("DATE(created_at) as day, SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) as income, SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END) as expense, SUM(CASE WHEN kind IN ('venta','abono') THEN amount ELSE 0 END) as sales, SUM(CASE WHEN kind = 'venta' THEN 1 ELSE 0 END) as checks")->groupByRaw('DATE(created_at)')->get()->keyBy('day');
+        $days = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $key = $day->subDays($i)->toDateString();
+            $row = $daily->get($key);
+            $days[] = ['day' => $key, 'income' => (int) ($row->income ?? 0), 'expense' => (int) ($row->expense ?? 0), 'sales' => (int) ($row->sales ?? 0), 'checks' => (int) ($row->checks ?? 0)];
+        }
+        $entries = (clone $range)->where('cash_entries.created_at', '>=', $day)->latest('cash_entries.id')->get();
+        $parts = DB::table('payment_parts')->whereIn('entry_id', $entries->pluck('id'))->get(['entry_id', 'method', 'amount'])->groupBy('entry_id');
+        $closed = $entries->where('kind', 'venta');
+        $prior = (int) DB::table('visit_installments as i')->join('cash_entries as e', 'e.id', '=', 'i.entry_id')->whereIn('i.visit_id', $closed->pluck('visit_id'))->sum('e.amount');
+        $ticketAverage = $closed->count() ? ($closed->sum('amount') + $prior) / $closed->count() : 0;
+        foreach ($entries as $entry) {
+            $entry->payments = $parts->get($entry->id, collect());
+        }
+        $top = DB::table('cash_entries as c')->join('tickets as t', 'c.visit_id', '=', 't.visit_id')->join('ticket_lines as l', 'l.ticket_id', '=', 't.id')->join('products as p', 'p.id', '=', 'l.product_id')->whereBetween('c.created_at', [$day->subDays(6), $day->endOfDay()])->groupBy('p.id', 'p.name')->selectRaw('p.name, SUM(l.quantity) as units, SUM(l.quantity * l.price) as sales')->orderByDesc('units')->limit(5)->get();
+
+        foreach ($top as $rank) {
+            $rank->units = (int) $rank->units;
+            $rank->sales = (int) $rank->sales;
+        }
+
+        return compact('days', 'entries', 'top', 'ticketAverage') + ['register' => $this->register->summary(), 'history' => $this->register->history()];
+    }
+
+    public function shift(int $shift): array
+    {
+        return $this->register->historyDetail($shift);
+    }
+
+    public function cash(Request $request): array
+    {
+        $data = $request->validate(['kind' => 'required|in:ingreso,egreso', 'amount' => 'required|integer|between:1,100000000', 'description' => 'required|string|max:160'] + CashRegister::paymentRules());
+        $data['amount'] *= $data['kind'] === 'egreso' ? -1 : 1;
+
+        return ['id' => DB::transaction(fn () => $this->register->record($data['shift_id'], ['kind' => $data['kind'], 'amount' => $data['amount'], 'description' => $data['description'], 'user_id' => $request->user()->id], $data['payments']), 3)];
+    }
+
+    public function staff(): array
+    {
+        $terms = DB::table('salary_terms')->get()->keyBy('user_id');
+        $employees = User::with('roles')->orderBy('name')->get()->map(fn (User $user) => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'role' => $user->getRoleNames()->first(), 'terms' => $terms->get($user->id)]);
+        $leaves = DB::table('time_off as t')->join('users as u', 't.user_id', '=', 'u.id')->orderByDesc('t.starts_at')->limit(100)->get(['t.*', 'u.name']);
+        $payments = DB::table('cash_entries as c')->join('users as u', 'c.employee_id', '=', 'u.id')->latest('c.id')->limit(100)->get(['c.*', 'u.name']);
+
+        return compact('employees', 'leaves', 'payments') + ['register' => $this->register->summary()];
+    }
+
+    public function employee(Request $request): array
+    {
+        $data = $request->validate(['name' => 'required|string|max:100', 'email' => 'required|email|max:190|unique:users', 'password' => 'required|string|min:12|max:72', 'role' => 'required|in:mesero,cocinero,gerente,administrador']);
+
+        return DB::transaction(function () use ($data) {
+            $user = User::create(collect($data)->except('role')->all());
+            $user->assignRole($data['role']);
+
+            return ['id' => $user->id];
+        });
+    }
+
+    public function terms(Request $request, User $employee): array
+    {
+        $data = $request->validate(['amount' => 'required|integer|between:1,100000000', 'frequency' => 'required|in:diario,semanal,quincenal,mensual', 'due_on' => 'required|date_format:Y-m-d']);
+        DB::transaction(function () use ($employee, $data) {
+            User::lockForUpdate()->findOrFail($employee->id);
+            abort_if(DB::table('cash_entries')->where('employee_id', $employee->id)->where('pay_date', '>=', $data['due_on'])->exists(), 409, 'La fecha debe ser posterior al último período pagado.');
+            DB::table('salary_terms')->updateOrInsert(['user_id' => $employee->id], $data);
+        });
+
+        return ['ok' => true];
+    }
+
+    public function pay(Request $request, User $employee): array
+    {
+        $data = $request->validate(['due_on' => 'required|date_format:Y-m-d', 'amount' => 'required|integer|min:1'] + CashRegister::paymentRules());
+        DB::transaction(function () use ($employee, $data, $request) {
+            User::lockForUpdate()->findOrFail($employee->id);
+            $terms = DB::table('salary_terms')->where('user_id', $employee->id)->lockForUpdate()->first();
+            abort_unless($terms && $terms->due_on === $data['due_on'] && $terms->amount === (int) $data['amount'], 409, 'Las condiciones cambiaron o ya se pagó el período.');
+            $due = CarbonImmutable::parse($terms->due_on);
+            abort_if($due->isAfter(today()), 422, 'Todavía no vence este pago.');
+            $next = match ($terms->frequency) {
+                'diario' => $due->addDay(), 'semanal' => $due->addWeek(), 'quincenal' => $due->addDays(15), 'mensual' => $due->addMonthNoOverflow(),
+            };
+            $this->register->record($data['shift_id'], ['kind' => 'sueldo', 'amount' => -$terms->amount, 'description' => "Sueldo {$terms->frequency} · {$employee->name}", 'employee_id' => $employee->id, 'pay_date' => $terms->due_on, 'user_id' => $request->user()->id], $data['payments']);
+            DB::table('salary_terms')->where('user_id', $employee->id)->update(['due_on' => $next->toDateString()]);
+        }, 3);
+
+        return ['ok' => true];
+    }
+
+    public function leave(Request $request, User $employee): array
+    {
+        $data = $request->validate(['starts_at' => 'required|date', 'ends_at' => 'required|date|after:starts_at', 'reason' => 'required|string|max:140']);
+
+        return DB::transaction(function () use ($data, $employee, $request) {
+            User::lockForUpdate()->findOrFail($employee->id);
+            foreach (['starts_at', 'ends_at'] as $key) {
+                $data[$key] = CarbonImmutable::parse($data[$key])->toDateTimeString();
+            }
+            abort_if(DB::table('time_off')->where('user_id', $employee->id)->where('starts_at', '<', $data['ends_at'])->where('ends_at', '>', $data['starts_at'])->exists(), 409, 'Ya hay tiempo libre en ese horario.');
+
+            return ['id' => DB::table('time_off')->insertGetId($data + ['user_id' => $employee->id, 'author_id' => $request->user()->id])];
+        });
+    }
+}

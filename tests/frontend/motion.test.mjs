@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ticketActivity } from "../../resources/js/features/orders/activity.ts";
+import { createWorkspace } from "../../resources/js/app/workspace.js";
+
+const pending = { id: 7, visit_id: 1, status: "pendiente", version: 1 };
+const station = {
+    mesero: { sounds: ["cocina"], labels: ["Lista para servir"] },
+    cocinero: {
+        sounds: ["entrada", "entrada"],
+        labels: ["Pedido actualizado", "Nueva comanda"],
+    },
+    gerente: { sounds: [], labels: [] },
+    administrador: {
+        sounds: ["entrada", "entrada", "cocina"],
+        labels: ["Lista para servir", "Pedido actualizado", "Nueva comanda"],
+    },
+};
+for (const [role, expected] of Object.entries(station)) {
+    test(`${role}: recibe solo los avisos y tonos de su estación`, async () => {
+        let tickets = [];
+        const sounds = [];
+        const app = createWorkspace({boot:{user:{role}},repos:{floor:{snapshot:async()=>({tables:[{id:1,number:1,visit_id:1}],tickets:[...tickets],installments:[]})}},subscribe:()=>()=>{},chime:{enable:async()=>{},play:key=>sounds.push(key)}});
+        const disconnect = app.connect();
+        try {
+            await app.refresh();
+            tickets = [pending];
+            await app.refresh();
+            await app.refresh();
+            tickets = [{ ...pending, version: 2 }];
+            await app.refresh();
+            tickets = [{ ...pending, status: "lista" }];
+            await app.refresh();
+            tickets = [{ ...pending, status: "servida" }];
+            await app.refresh();
+            assert.deepEqual(sounds, expected.sounds);
+            assert.deepEqual(app.announcements.value.map((a) => a.label), expected.labels);
+        } finally {
+            disconnect();
+        }
+    });
+}
+test("cada novedad tiene un aviso distinto y el refresco de la misma comanda no lo repite", () => {
+    assert.deepEqual(ticketActivity(null, [pending]), []);
+    assert.equal(ticketActivity([], [pending])[0].kind, "new");
+    assert.equal(
+        ticketActivity([pending], [{ ...pending, version: 2 }])[0].kind,
+        "edited",
+    );
+    assert.equal(
+        ticketActivity([pending], [{ ...pending, status: "lista" }])[0].kind,
+        "ready",
+    );
+    assert.equal(
+        ticketActivity([pending], [{ ...pending, status: "servida" }])[0].kind,
+        "served",
+    );
+    assert.deepEqual(ticketActivity([pending], [{ ...pending }]), []);
+});
+test("gerente recibe un timbre por cuenta nueva, incluso en Salón; respeta silencio y carga inicial", async () => {
+    let tables = [];
+    const sounds = [];
+    const table = (id) => ({
+        id,
+        number: id,
+        visit_id: id,
+        sent_to_register_at: "2026-12-13 12:00:00",
+    });
+    const app = createWorkspace({
+        boot: { user: { id: 1, role: "gerente" } },
+        repos: {
+            floor: {
+                snapshot: async () => ({
+                    tables: [...tables],
+                    tickets: [],
+                    installments: [],
+                }),
+            },
+        },
+        subscribe: () => () => {},
+        chime: { enable: async () => {}, play: (key) => sounds.push(key) },
+    });
+    const disconnect = app.connect();
+    try {
+        tables = [table(1)];
+        await app.toggleSound();
+        await app.refresh();
+        assert.deepEqual(sounds, []);
+        assert.equal(app.sound.value, false);
+        await app.toggleSound();
+        assert.equal(app.sound.value, true);
+        tables.push(table(2));
+        await app.refresh();
+        await app.refresh();
+        assert.deepEqual(sounds, ["caja"]);
+        assert.equal(app.signals.bills[2].label, "Nueva cuenta");
+        await app.toggleSound();
+        tables.push(table(3));
+        await app.refresh();
+        assert.deepEqual(sounds, ["caja"]);
+        assert.equal(app.registerQueue.value.length, 3);
+    } finally {
+        disconnect();
+    }
+});
