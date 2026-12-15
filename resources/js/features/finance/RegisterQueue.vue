@@ -4,7 +4,7 @@ import { ChevronRight, CircleCheck, Receipt, Search } from "lucide-vue-next";
 import Button from "../../components/ui/Button.vue";
 import Modal from "../../components/Modal.vue";
 import { useWorkspace } from "../../shared/context";
-import { money, time } from "../../shared/format";
+import { fmtTable, money, tablesLabel, time } from "../../shared/format";
 import { vServicePulse } from "../../shared/servicePulse";
 import SplitPayment from "./SplitPayment.vue";
 import TablePaymentDialog from "./TablePaymentDialog.vue";
@@ -27,6 +27,7 @@ const visible = computed(() => {
 const bill = computed(() => registerQueue.value.find((b) => b.id === selected.value));
 const original = (b) => b.items.reduce((sum, line) => sum + line.quantity * line.price, 0);
 const sentLabel = (b) => `${b.sent.slice(8, 10)}/${b.sent.slice(5, 7)} · ${time(b.sent)}`;
+const billTables = (b) => tablesLabel(b.numbers.map(fmtTable).join(" + "));
 const tablesFor = (visit) => state.tables.filter((t) => t.visit_id === visit).map(({ id, number }) => ({ id, number }));
 
 function open(b) {
@@ -93,19 +94,19 @@ async function collect() {
         <TransitionGroup v-if="visible.length" name="ticket-slide" tag="ul" class="register-bills">
             <li v-for="b in visible" :key="b.id" v-service-pulse="signals.bills[b.id]" class="register-bill">
                 <div>
-                    <h3>{{ b.numbers.length === 1 ? 'Mesa' : 'Mesas' }} {{ b.numbers.join(' + ') }}</h3>
+                        <h3>{{ billTables(b) }}</h3>
                     <small>Cuenta #{{ b.id }} · Enviada {{ sentLabel(b) }}</small>
                     <span v-if="signals.bills[b.id]" class="pill lista ml-2">Nueva</span>
                 </div>
                 <div class="register-bill-balance"><small>Por cobrar</small><strong>{{ money(b.total) }}</strong><small v-if="original(b) > b.total">{{ money(original(b) - b.total) }} abonados</small></div>
-                <Button variant="outline" @click="open(b)" :aria-label="`Revisar cuenta ${b.id}, mesa ${b.numbers.join(' y ')}`">Revisar cuenta<ChevronRight /></Button>
+                <Button variant="outline" @click="open(b)" :aria-label="`Revisar cuenta ${b.id}: ${billTables(b)}`">Revisar cuenta<ChevronRight /></Button>
             </li>
         </TransitionGroup>
         <p v-else-if="registerQueue.length" class="empty">No se encontraron cuentas para esa búsqueda.</p>
         <div v-else class="empty register-empty"><CircleCheck :size="26" /><h3>No hay cuentas pendientes</h3><p>Las cuentas enviadas desde Salón aparecerán aquí.</p></div>
     </section>
     <TablePaymentDialog v-if="partial" :key="`${partial.visit}-${partial.balance}`" :bill="partial" :busy="busy || !canCollect" @submit="payPartial" @close="partial = null" />
-    <Modal v-if="bill" :title="`${bill.numbers.length === 1 ? 'Mesa' : 'Mesas'} ${bill.numbers.join(' + ')}`" :eyebrow="`Cuenta #${bill.id}`" @close="selected = null">
+    <Modal v-if="bill" :title="billTables(bill)" :eyebrow="`Cuenta #${bill.id}`" @close="selected = null">
         <div class="pay-hero"><div><small>Saldo por cobrar</small><strong>{{ money(bill.total) }}</strong></div><Receipt aria-hidden="true" /></div>
         <h3 class="mb-2">Consumo de la cuenta</h3>
         <div class="line" v-for="(item, i) in bill.items" :key="i"><span>{{ item.quantity }} × {{ item.name }}</span><strong>{{ money(item.quantity * item.price) }}</strong></div>

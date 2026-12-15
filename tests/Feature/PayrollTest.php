@@ -74,6 +74,9 @@ class PayrollTest extends TestCase
         $manager = $this->employee('gerente');
         $employee = $this->employee('mesero');
         $this->actingAs($manager);
+        $archived = $this->employee('cocina');
+        $archived->forceFill(['name' => 'Zora de baja', 'status' => 'archived', 'archived_on' => '2025-01-31'])->save();
+        DB::table('cash_entries')->insert(['employee_id' => $archived->id, 'user_id' => $manager->id, 'kind' => 'sueldo', 'amount' => -2000, 'pay_date' => '2025-01-01', 'created_at' => now(), 'description' => 'Pago histórico']);
         $rows = [];
         for ($i = 0; $i < 101; $i++) {
             $rows[] = ['employee_id' => $employee->id, 'user_id' => $manager->id, 'kind' => 'sueldo', 'amount' => -1000, 'pay_date' => now()->setDate(2025, 1, 1)->addDays($i)->toDateString(), 'created_at' => now(), 'description' => 'Pago histórico'];
@@ -89,6 +92,9 @@ class PayrollTest extends TestCase
             ->assertJsonPath('payments.0.due_on', '2025-01-01')->assertJsonPath('payments.0.shift_id', null)
             ->assertJsonPath('payments.0.parts', []);
         $this->getJson($path.'?employee_id='.$manager->id)->assertExactJson(['has_more' => false, 'payments' => []]);
+        $this->getJson($path.'?search=Zora+cocina')->assertOk()->assertJsonCount(1, 'payments')
+            ->assertJsonPath('payments.0.employee', 'Zora de baja')->assertJsonPath('has_more', false);
+        $this->getJson($path.'?search=%25')->assertExactJson(['has_more' => false, 'payments' => []]);
         $this->getJson($path.'?employee_id=0&page=0')->assertUnprocessable()->assertJsonValidationErrors(['employee_id', 'page']);
     }
 

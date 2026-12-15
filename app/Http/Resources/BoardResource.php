@@ -18,7 +18,8 @@ class BoardResource extends JsonResource
     {
         $data = $this->resource;
         if (isset($data['tables'])) {
-            $data['tables'] = DiningTableResource::collection($data['tables']);
+            $tables = $request->user()->hasRole('administrador') ? $data['tables'] : $data['tables']->where('status', 'active')->values();
+            $data['tables'] = DiningTableResource::collection($tables);
             $data['tickets'] = TicketResource::collection($data['tickets']);
         }
         if (isset($data['products'])) {

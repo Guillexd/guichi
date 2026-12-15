@@ -1,5 +1,5 @@
 import { ref, reactive, computed } from "vue";
-import { fmtTable } from "../shared/format.js";
+import { fmtTable, tablesLabel } from "../shared/format.js";
 import { ticketActivity } from "../features/orders/activity.ts";
 import { pendingAccounts } from "../features/finance/register.js";
 import { changedSections } from "../shared/sync.js";
@@ -154,7 +154,7 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
                 const activity = { ...event, tables: tableNames(event.visit) };
                 mark("tickets", event.id, activity);
                 mark("visits", event.visit, activity);
-                if (station[event.kind]) announce(event.kind, event.label, `Mesa ${activity.tables} · Comanda #${event.id}`);
+                if (station[event.kind]) announce(event.kind, event.label, `${tablesLabel(activity.tables)} · Comanda #${event.id}`);
             }
             const arrivals = wasLoaded
                 ? registerQueue.value.filter((b) => !oldBills.has(b.id))
@@ -162,7 +162,8 @@ export function createWorkspace({ boot, repos, subscribe, chime }) {
             if (arrivals.length) {
                 for (const bill of arrivals)
                     mark("bills", bill.id, { label: "Nueva cuenta" });
-                announce('bill','Listo para cobrar','Mesa '+arrivals.map(b=>b.numbers.join(' + ')).join(', '));
+                announce("bill", arrivals.length === 1 ? "Cuenta lista para cobrar" : "Cuentas listas para cobrar",
+                    arrivals.map((bill) => tablesLabel(bill.numbers.map(fmtTable).join(" + "))).join(" · "));
             }
             if (sound.value) {
                 if (arrivals.length) chime.play("caja");

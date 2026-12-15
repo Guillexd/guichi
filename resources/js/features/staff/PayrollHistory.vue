@@ -9,6 +9,7 @@ import { methods } from "../finance/register";
 import { payrollDate, workDuration } from "./payroll";
 
 const employee = defineModel({ required: true });
+const props = defineProps({ search: { type: String, default: "" } });
 const { state, repos } = useWorkspace();
 const page = ref(1);
 const request = ref(0);
@@ -17,23 +18,32 @@ const loading = ref(true);
 const error = ref("");
 const detail = ref(null);
 
-watch([employee, page, request, () => state.payrollRevision], async ([person, number], previous, onCleanup) => {
-    if (previous?.length && person !== previous[0] && number !== 1) {
+watch([employee, page, () => props.search, request, () => state.payrollRevision], ([person, number, search], previous, onCleanup) => {
+    const searchChanged = previous?.length > 0 && search !== previous[2];
+    if (previous?.length && (person !== previous[0] || searchChanged) && number !== 1) {
         page.value = 1;
         return;
     }
     let current = true;
-    onCleanup(() => { current = false; });
     loading.value = true;
     error.value = "";
-    try {
-        const data = await repos.staff.history(person, number);
-        if (current) result.value = data;
-    } catch (e) {
-        if (current) error.value = e.message;
-    } finally {
-        if (current) loading.value = false;
-    }
+    const fetchPayments = async () => {
+        try {
+            const data = await repos.staff.history(person, number, search);
+            if (current) result.value = data;
+        } catch (e) {
+            if (current) error.value = e.message;
+        } finally {
+            if (current) loading.value = false;
+        }
+    };
+    let timer;
+    onCleanup(() => {
+        current = false;
+        clearTimeout(timer);
+    });
+    if (searchChanged) timer = setTimeout(fetchPayments, 250);
+    else fetchPayments();
 }, { immediate: true });
 
 function methodLabel(payment) {
@@ -81,8 +91,8 @@ function methodLabel(payment) {
         </ul>
         <div v-else class="empty">
             <History :size="22" />
-            <h3>Sin pagos registrados</h3>
-            <p>{{ employee ? 'Este empleado aún no tiene pagos en el historial.' : 'Los sueldos aparecerán aquí después de registrarlos en caja.' }}</p>
+            <h3>{{ search ? 'No hay pagos que coincidan con tu búsqueda' : 'Sin pagos registrados' }}</h3>
+            <p v-if="!search">{{ employee ? 'Este empleado aún no tiene pagos en el historial.' : 'Los sueldos aparecerán aquí después de registrarlos en caja.' }}</p>
         </div>
         <footer v-if="page > 1 || result?.has_more" class="payroll-pagination">
             <Button variant="outline" size="sm" :disabled="loading || page === 1" @click="page--"><ChevronLeft />Anterior</Button>

@@ -130,17 +130,67 @@ class CashRegister
     public function record(int $shift, array $entry, array $payments): int
     {
         abort_unless($this->lockedShift() === $shift, 409, 'Abre caja o revisa el turno actual antes de registrar dinero.');
-        if (array_sum(array_column($payments, 'amount')) !== abs($entry['amount'])) {
-            throw ValidationException::withMessages(['payments' => 'Los importes por medio deben sumar exactamente el total.']);
-        }
-        $method = match (count($payments)) {
-            0 => null, 1 => $payments[0]['method'], default => 'mixto'
-        };
+        $method = $this->validatedMethod($entry['amount'], $payments);
         $id = DB::table('cash_entries')->insertGetId($entry + ['shift_id' => $shift, 'created_at' => now(), 'payment_method' => $method]);
-        foreach ($payments as $part) {
-            DB::table('payment_parts')->insert(['entry_id' => $id, 'method' => $part['method'], 'amount' => ($entry['amount'] < 0 ? -1 : 1) * $part['amount']]);
-        }
+        $this->recordParts($id, $entry['amount'], $payments);
 
         return $id;
+    }
+
+    /** @param array{kind: string, amount: int, description: string, shift_id: int, revision: int, payments: list<array{method: string, amount: int}>} $data */
+    public function editManualMovement(int $id, int $editor, array $data): void
+    {
+        DB::transaction(function () use ($id, $editor, $data) {
+            $shift = $this->lockedShift();
+            $entry = DB::table('cash_entries')->lockForUpdate()->find($id);
+            abort_unless($entry, 404);
+            abort_unless(in_array($entry->kind, ['ingreso', 'egreso'], true), 409, 'Solo se editan ingresos y egresos manuales.');
+            abort_unless($shift !== null && $shift === (int) $data['shift_id'] && $shift === (int) $entry->shift_id, 409, 'Solo puedes editar movimientos del turno abierto.');
+            $revision = (int) DB::table('cash_entry_edits')->where('cash_entry_id', $id)->max('id');
+            abort_unless($revision === (int) $data['revision'], 409, 'El movimiento cambió. Vuelve a abrirlo antes de editarlo.');
+
+            $amount = (int) $data['amount'] * ($data['kind'] === 'egreso' ? -1 : 1);
+            $method = $this->validatedMethod($amount, $data['payments']);
+            $previous = [
+                'kind' => $entry->kind, 'amount' => (int) $entry->amount, 'description' => $entry->description,
+                'payment_method' => $entry->payment_method,
+                'payments' => DB::table('payment_parts')->where('entry_id', $id)->orderBy('method')->get(['method', 'amount']),
+            ];
+            DB::table('cash_entry_edits')->insert(['cash_entry_id' => $id, 'editor_id' => $editor, 'previous' => json_encode($previous, JSON_THROW_ON_ERROR), 'created_at' => now()]);
+            DB::table('cash_entries')->where('id', $id)->update(['kind' => $data['kind'], 'amount' => $amount, 'description' => $data['description'], 'payment_method' => $method]);
+            DB::table('payment_parts')->where('entry_id', $id)->delete();
+            $this->recordParts($id, $amount, $data['payments']);
+        }, 3);
+    }
+
+    public function movementEdits(int $id): array
+    {
+        abort_unless(DB::table('cash_entries')->where('id', $id)->exists(), 404);
+
+        return DB::table('cash_entry_edits as e')->join('users as u', 'e.editor_id', '=', 'u.id')->where('e.cash_entry_id', $id)
+            ->latest('e.id')->limit(25)->get(['e.id', 'e.created_at', 'e.previous', 'u.name as editor'])->map(fn ($edit) => [
+                'id' => $edit->id, 'created_at' => $edit->created_at, 'editor' => $edit->editor,
+                'previous' => json_decode($edit->previous, true, flags: JSON_THROW_ON_ERROR),
+            ])->all();
+    }
+
+    private function validatedMethod(int $amount, array $payments): ?string
+    {
+        if (array_sum(array_column($payments, 'amount')) !== abs($amount)) {
+            throw ValidationException::withMessages(['payments' => 'Los importes por medio deben sumar exactamente el total.']);
+        }
+
+        return match (count($payments)) {
+            0 => null,
+            1 => $payments[0]['method'],
+            default => 'mixto',
+        };
+    }
+
+    private function recordParts(int $id, int $amount, array $payments): void
+    {
+        foreach ($payments as $part) {
+            DB::table('payment_parts')->insert(['entry_id' => $id, 'method' => $part['method'], 'amount' => ($amount < 0 ? -1 : 1) * $part['amount']]);
+        }
     }
 }

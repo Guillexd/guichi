@@ -9,6 +9,7 @@ import {
     Receipt,
     History,
     ListFilter,
+    Pencil,
 } from "lucide-vue-next";
 import { money, time } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
@@ -18,21 +19,53 @@ import Button from "../../components/ui/Button.vue";
 import ReceiptDialog from "../receipts/ReceiptDialog.vue";
 import RegisterQueue from "./RegisterQueue.vue";
 import DatePicker from "../../components/ui/DatePicker.vue";
-import { methods } from "./register";
-const { state, date, busy, repos, run, today, registerQueue, offline } =
+import { entryKindLabels, methods } from "./register";
+const { state, date, busy, repos, run, today, registerQueue, offline, admin, tell } =
     useWorkspace();
 import SplitPayment from "./SplitPayment.vue";
 import ShiftPanel from "./ShiftPanel.vue";
 import ShiftHistory from "./ShiftHistory.vue";
 import { sumParts, cents } from "./payments";
 const payments = ref([]),
-    shiftId = ref(null);
+    shiftId = ref(null), editEntry = ref(null), initialPayments = ref([]);
+const edits = ref(null), loadingEdits = ref(false);
 const view = ref("Operación");
 const sections = [["Operación", Wallet], ["Movimientos y ventas", ListFilter], ["Cierres de turno", History]];
 function newMovement() {
+    editEntry.value = null;
+    initialPayments.value = [];
     shiftId.value = state.register?.shift?.id;
     payments.value = [];
+    kind.value = "ingreso";
+    amount.value = "";
+    description.value = "";
     show.value = true;
+}
+function canEdit(entry) {
+    return admin && state.register?.shift?.id === entry.shift_id && ["ingreso", "egreso"].includes(entry.kind);
+}
+function editMovement(entry) {
+    if (!canEdit(entry)) return;
+    editEntry.value = { id: entry.id, revision: entry.revision };
+    shiftId.value = entry.shift_id;
+    kind.value = entry.kind;
+    amount.value = Math.abs(Number(entry.amount)) / 100;
+    description.value = entry.description;
+    initialPayments.value = entry.payments.map((part) => ({ method: part.method, amount: Math.abs(Number(part.amount)) }));
+    payments.value = initialPayments.value;
+    show.value = true;
+}
+async function showEdits(entry) {
+    if (loadingEdits.value) return;
+    loadingEdits.value = true;
+    try {
+        const result = await repos.finance.edits(entry.id);
+        edits.value = { id: entry.id, items: result.edits };
+    } catch (e) {
+        tell(e.message, true);
+    } finally {
+        loadingEdits.value = false;
+    }
 }
 const salesByMethod = computed(() =>
     state.entries
@@ -71,19 +104,12 @@ const largest = computed(() =>
     Math.max(1, ...state.days.map((d) => Number(d.sales))),
 );
 async function save() {
-    if (
-        await run(
-            () =>
-                repos.finance.record({
-                    kind: kind.value,
-                    amount: Math.round(amount.value * 100),
-                    description: description.value,
-                    payments: payments.value,
-                    shift_id: shiftId.value,
-                }),
-            "Movimiento registrado en la caja de hoy",
-        )
-    ) {
+    const target = editEntry.value;
+    const data = { kind: kind.value, amount: cents(amount.value), description: description.value, payments: payments.value, shift_id: shiftId.value };
+    if (await run(
+        () => target ? repos.finance.edit(target.id, { ...data, revision: target.revision }) : repos.finance.record(data),
+        target ? "Movimiento actualizado" : "Movimiento registrado en la caja de hoy",
+    )) {
         show.value = false;
         amount.value = "";
         description.value = "";
@@ -188,7 +214,7 @@ async function save() {
                 <div>
                     <h2 id="daily-movements">Movimientos del día</h2>
                     <p class="muted">
-                        {{ day.checks || 0 }} cuentas cobradas · Ticket medio
+                        {{ day.checks || 0 }} {{ day.checks === 1 ? 'cuenta cobrada' : 'cuentas cobradas' }} · Promedio por cuenta:
                         {{ money(state.ticketAverage) }}
                     </p>
                 </div>
@@ -219,8 +245,12 @@ async function save() {
                                     @click="receipt = e.visit_id"
                                     ><Receipt /> Nota PDF</Button
                                 >
+                                <div v-if="canEdit(e) || e.revision" class="action-row gap-2 mt-1">
+                                    <Button v-if="canEdit(e)" variant="outline" size="sm" :disabled="busy || offline" @click="editMovement(e)"><Pencil />Editar</Button>
+                                    <Button v-if="e.revision" variant="ghost" size="sm" :disabled="loadingEdits" @click="showEdits(e)"><History />Ver cambios</Button>
+                                </div>
                             </td>
-                            <td class="capitalize">{{ e.kind }}</td>
+                            <td>{{ entryKindLabels[e.kind] || e.kind }}</td>
                             <td>
                                 <template v-if="e.payments?.length"
                                     ><small
@@ -251,10 +281,17 @@ async function save() {
             :visit="receipt"
             @close="receipt = null"
         />
+        <Modal v-if="edits" :title="`Cambios del movimiento #${edits.id}`" @close="edits = null">
+            <article v-for="edit in edits.items" :key="edit.id" class="ticket-detail">
+                <small>{{ edit.editor }} · {{ edit.created_at }}</small>
+                <p><strong>{{ edit.previous.description }}</strong> · {{ money(edit.previous.amount) }}</p>
+                <small v-for="part in edit.previous.payments" :key="part.method">{{ methods[part.method] || part.method }} · {{ money(Math.abs(part.amount)) }}</small>
+            </article>
+        </Modal>
         <Modal
             v-if="show"
-            title="Movimiento de caja"
-            eyebrow="Caja de hoy"
+            :title="editEntry ? `Editar movimiento #${editEntry.id}` : 'Movimiento de caja'"
+            :eyebrow="`Turno #${shiftId}`"
             @close="show = false"
             ><form @submit.prevent="save">
                 <label
@@ -269,9 +306,10 @@ async function save() {
                         min="0.01"
                         step="0.01"
                         required /></label
-                ><SplitPayment
-                    v-model="payments"
-                    :total="cents(amount)"
+                 ><SplitPayment
+                     v-model="payments"
+                     :total="cents(amount)"
+                     :initial="initialPayments"
                 /><label
                     >Concepto<input
                         v-model="description"
@@ -281,12 +319,12 @@ async function save() {
                 ><Button
                     class="w-full"
                     :disabled="
-                        busy ||
+                        busy || offline ||
                         shiftId !== state.register?.shift?.id ||
                         !cents(amount) ||
                         sumParts(payments) !== cents(amount)
                     "
-                    >Registrar {{ kind }}</Button
+                     >{{ editEntry ? 'Guardar cambios' : `Registrar ${kind}` }}</Button
                 >
             </form></Modal
         >

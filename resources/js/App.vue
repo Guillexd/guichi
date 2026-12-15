@@ -24,7 +24,10 @@ import Finance from "./features/finance/Finance.vue";
 import Staff from "./features/staff/Staff.vue";
 import ServiceAnnouncements from "./components/ServiceAnnouncements.vue";
 import AppSkeleton from "./components/AppSkeleton.vue";
+import SessionWelcome from "./features/session/SessionWelcome.vue";
 import { installGuichi, installPrompt } from "./shared/pwa";
+import { roleLabels } from "./shared/format";
+defineProps({ justSignedIn: Boolean });
 const {
     user,
     admin,
@@ -243,7 +246,7 @@ async function logout() {
                 <div class="avatar">{{ initials }}</div>
                 <div>
                     <strong>{{ user.name }}</strong
-                    ><small>{{ user.role }}</small>
+                    ><small>{{ roleLabels[user.role] }}</small>
                 </div>
                 <button
                     title="Cerrar sesión"
@@ -319,5 +322,6 @@ async function logout() {
                 </button>
             </div>
         </Transition>
+        <SessionWelcome v-if="justSignedIn" :role="user.role" />
     </div>
 </template>

@@ -8,11 +8,48 @@ use stdClass;
 
 class DiningRoom
 {
+    /** @param array{number: int, seats: int, zone: string} $data */
+    public function saveTable(?int $id, array $data): int
+    {
+        return DB::transaction(function () use ($id, $data) {
+            if ($id === null) {
+                return DB::table('restaurant_tables')->insertGetId($data);
+            }
+
+            abort_unless(DB::table('restaurant_tables')->lockForUpdate()->find($id), 404);
+            DB::table('restaurant_tables')->where('id', $id)->update($data);
+
+            return $id;
+        }, 3);
+    }
+
+    public function changeTableStatus(int $id, string $status): void
+    {
+        DB::transaction(function () use ($id, $status) {
+            $table = DB::table('restaurant_tables')->lockForUpdate()->find($id);
+            abort_unless($table, 404);
+            abort_if($status !== 'active' && $table->visit_id !== null, 409, 'Cierra la cuenta de la mesa antes de suspenderla o archivarla.');
+            DB::table('restaurant_tables')->where('id', $id)->update(['status' => $status]);
+        }, 3);
+    }
+
+    public function removeTable(int $id): void
+    {
+        DB::transaction(function () use ($id) {
+            $table = DB::table('restaurant_tables')->lockForUpdate()->find($id);
+            abort_unless($table, 404);
+            abort_if($table->visit_id !== null, 409, 'Cierra la cuenta antes de eliminar la mesa.');
+            abort_if($table->last_paid_at || DB::table('tickets')->where('table_id', $id)->exists() || DB::table('visit_installments')->where('table_id', $id)->exists(), 409, 'Esta mesa tiene historial. Archívala para conservar sus comandas y pagos.');
+            DB::table('restaurant_tables')->where('id', $id)->delete();
+        }, 3);
+    }
+
     public function open(array $tables, int $waiter): int
     {
         return DB::transaction(function () use ($tables, $waiter) {
             $rows = DB::table('restaurant_tables')->whereIn('id', $tables)->orderBy('id')->lockForUpdate()->get();
             abort_if($rows->count() !== count($tables) || $rows->whereNotNull('visit_id')->isNotEmpty(), 409, 'Una de las mesas ya está ocupada.');
+            abort_if($rows->contains(fn ($table) => $table->status !== 'active'), 409, 'Una de las mesas está suspendida o archivada.');
             $id = DB::table('visits')->insertGetId(['waiter_id' => $waiter, 'opened_at' => now()]);
             DB::table('restaurant_tables')->whereIn('id', $tables)->update(['visit_id' => $id, 'last_paid_at' => null]);
 
@@ -39,6 +76,7 @@ class DiningRoom
             }
             $other = DB::table('restaurant_tables')->lockForUpdate()->find($table);
             abort_unless($other && $other->visit_id === $expectedVisit, 409, 'La ocupación cambió. Revisa el salón.');
+            abort_unless($other->status === 'active', 409, 'Solo se pueden unir mesas activas.');
             $this->identifySingleTableTickets($visit);
             if ($expectedVisit === null) {
                 DB::table('restaurant_tables')->where('id', $table)->update(['visit_id' => $visit]);
@@ -170,7 +208,7 @@ class DiningRoom
     public function advance(int $ticket, string $action, int $actor, int $version): void
     {
         DB::transaction(function () use ($ticket, $action, $actor, $version) {
-            if ($action === 'claim' || $action === 'ready') {
+            if (in_array($action, ['claim', 'ready', 'release'], true)) {
                 $cook = User::lockForUpdate()->findOrFail($actor);
                 abort_unless($cook->status === 'active' && $cook->hasAnyRole(['cocinero', 'administrador']), 403, 'La cuenta ya no tiene acceso a Cocina.');
             }
@@ -183,12 +221,13 @@ class DiningRoom
         $query = DB::table('tickets')->where('id', $ticket)->where('version', $version);
         $changes = match ($action) {
             'claim' => ['status' => 'preparando', 'cook_id' => $actor],
+            'release' => ['cook_id' => null],
             'ready' => ['status' => 'lista'],
             'serve' => ['status' => 'servida'],
         };
         match ($action) {
             'claim' => $query->whereIn('status', ['pendiente', 'preparando'])->whereNull('cook_id'),
-            'ready' => $query->where('status', 'preparando')->where('cook_id', $actor),
+            'ready', 'release' => $query->where('status', 'preparando')->where('cook_id', $actor),
             'serve' => $query->where('status', 'lista'),
         };
         $updated = $query->update($changes + ['version' => $version + 1, 'updated_at' => now()]);

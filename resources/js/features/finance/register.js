@@ -4,6 +4,13 @@ export const methods = {
     plin: "Plin",
     billetera: "Otra billetera",
 };
+export const entryKindLabels = {
+    venta: "Venta",
+    abono: "Abono",
+    sueldo: "Sueldo",
+    ingreso: "Ingreso manual",
+    egreso: "Egreso manual",
+};
 
 export function pendingAccounts(tables, tickets, installments = []) {
     const accounts = new Map();

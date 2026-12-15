@@ -11,6 +11,7 @@ const props = defineProps({
     shiftOpen: Boolean,
     busy: Boolean,
     loading: Boolean,
+    searching: Boolean,
 });
 const emit = defineEmits(["pay", "history", "employees", "register"]);
 const agenda = computed(() => payrollAgenda(props.employees, props.today));
@@ -21,7 +22,7 @@ const agenda = computed(() => payrollAgenda(props.employees, props.today));
         <header class="panel-head flex-wrap">
             <div>
                 <h2 id="salary-agenda">Agenda de sueldos</h2>
-                <p class="muted">Próximo período por empleado, ordenado por fecha.</p>
+                <p class="muted">{{ searching ? 'Vencimientos que coinciden con tu búsqueda.' : 'Próximo período por empleado, ordenado por fecha.' }}</p>
             </div>
             <Button variant="outline" @click="emit('history')"><History />Historial</Button>
         </header>
@@ -63,9 +64,11 @@ const agenda = computed(() => payrollAgenda(props.employees, props.today));
             </ul>
             <div v-else class="empty">
                 <CalendarClock :size="22" />
-                <h3>No hay sueldos programados</h3>
-                <p>Define el importe, la frecuencia y el próximo vencimiento en la ficha de cada empleado.</p>
-                <Button class="mt-3" variant="outline" @click="emit('employees')">Ver empleados</Button>
+                <h3>{{ searching ? 'No hay sueldos que coincidan con tu búsqueda' : 'No hay sueldos programados' }}</h3>
+                <template v-if="!searching">
+                    <p>Define el importe, la frecuencia y el próximo vencimiento en la ficha de cada empleado.</p>
+                    <Button class="mt-3" variant="outline" @click="emit('employees')">Ver empleados</Button>
+                </template>
             </div>
         </template>
     </section>

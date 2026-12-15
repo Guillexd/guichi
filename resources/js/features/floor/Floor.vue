@@ -18,15 +18,18 @@ import {
     VolumeX,
     GripVertical,
     Unlink2,
+    Trash2,
 } from "lucide-vue-next";
-import { money, fmtTable, statusText, time } from "../../shared/format";
+import { money, fmtTable, statusText, tablesLabel, time } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
 import { useTransfer } from "../../shared/useTransfer";
 import { groupTables, tableSignals } from "./service";
 import Button from "../../components/ui/Button.vue";
 import Modal from "../../components/Modal.vue";
+import LifecycleActions from "../../components/LifecycleActions.vue";
+import LifecycleDialog from "../../components/LifecycleDialog.vue";
 import OrderEditor from "../orders/OrderEditor.vue";
-import NewTable from "./NewTable.vue";
+import TableForm from "./TableForm.vue";
 import SplitTableDialog from "./SplitTableDialog.vue";
 import TablePaymentDialog from "../finance/TablePaymentDialog.vue";
 import TransferPreview from "../../components/TransferPreview.vue";
@@ -37,6 +40,7 @@ const {
     pending,
     tableNames,
     busy,
+    offline,
     service,
     office,
     admin,
@@ -47,16 +51,38 @@ const {
     today,
 } = useWorkspace();
 const creating = ref(false),
+    editingTable = ref(null),
+    tableAction = ref(null),
     hoverGroup = ref(null),
     focusGroup = ref(null);
 const groupKey = (t) => (t.visit_id ? `visit-${t.visit_id}` : `table-${t.id}`);
 const byKey = (key) => state.tables.find((t) => String(t.id) === key);
+const active = (t) => t?.status === "active";
+const tableLabels = { suspended: "Suspendida", archived: "Archivada" };
+const actions = {
+    active: { title: "Reactivar mesa", description: "La mesa volverá al mapa de atención y se podrá usar para nuevas cuentas." },
+    suspended: { title: "Suspender mesa", description: "La mesa quedará fuera de servicio. Puedes reactivarla desde el filtro Suspendidas." },
+    archived: { title: "Archivar mesa", description: "La mesa se retirará del salón y conservará su historial. Puedes reactivarla desde el filtro Archivadas." },
+    delete: { title: "Eliminar mesa", description: "Esta acción quita la mesa del sistema. Si tiene comandas o pagos registrados, debes archivarla." },
+};
+function confirmTableAction(status) {
+    tableAction.value = { ...actions[status], status, id: table.value.id, number: table.value.number };
+}
+async function applyTableAction() {
+    const { id, status } = tableAction.value;
+    const command = () => status === "delete" ? repos.floor.remove(id) : repos.floor.setStatus(id, status);
+    if (await run(command, status === "delete" ? "Mesa eliminada" : "Estado de la mesa actualizado")) {
+        tableAction.value = null;
+        selected.value = null;
+    }
+}
 const { source, target, hovered, dragged, preview } = useTransfer(
     (a, key) => {
         const b = byKey(key);
         return (
             service &&
             !busy.value &&
+            !offline.value && active(a) && active(b) &&
             !a.sent_to_register_at &&
             b &&
             !b.sent_to_register_at &&
@@ -87,8 +113,9 @@ const visible = computed(() =>
     state.tables.filter(
         (t) =>
             (zone.value === "Todos" || t.zone === zone.value) &&
-            (filter.value === "Todas" ||
-                (filter.value === "Ocupadas") === Boolean(t.visit_id)),
+            (filter.value === "Suspendidas" ? t.status === "suspended"
+                : filter.value === "Archivadas" ? t.status === "archived"
+                : active(t) && (filter.value === "Todas" || (filter.value === "Ocupadas") === Boolean(t.visit_id))),
     ),
 );
 const table = computed(() => state.tables.find((t) => t.id === selected.value)),
@@ -140,11 +167,11 @@ const readyToClose = computed(() =>
 );
 const alternatives = computed(() =>
     state.tables.filter(
-        (t) => !t.sent_to_register_at && t.visit_id !== table.value?.visit_id,
+        (t) => active(t) && !t.sent_to_register_at && t.visit_id !== table.value?.visit_id,
     ),
 );
 const metrics = computed(() => [
-    ["Mesas libres", state.tables.length - occupied.value, Armchair, "green"],
+    ["Mesas libres", state.tables.filter((t) => active(t) && !t.visit_id).length, Armchair, "green"],
     ["Mesas ocupadas", occupied.value, UtensilsCrossed, "orange"],
     ["Comandas pendientes", pending.value, ClipboardList, "blue"],
 ]);
@@ -237,6 +264,8 @@ async function handoff() {
                     <option>Todas</option>
                     <option>Libres</option>
                     <option>Ocupadas</option>
+                    <option v-if="admin">Suspendidas</option>
+                    <option v-if="admin">Archivadas</option>
                 </select>
             </header>
             <div class="map-toolbar">
@@ -253,7 +282,7 @@ async function handoff() {
                     <i /> Libre <i class="taken" /> Ocupada
                 </div>
             </div>
-            <p class="drag-tip" v-if="service">
+            <p class="drag-tip" v-if="service && !['Suspendidas', 'Archivadas'].includes(filter)">
                 Arrastra una mesa sobre otra y suelta para unirlas. Las mesas
                 del mismo color comparten cuenta.
             </p>
@@ -288,7 +317,7 @@ async function handoff() {
                     v-bind="{
                         ...source(
                             t,
-                            service && !busy && !t.sent_to_register_at,
+                            service && active(t) && !busy && !offline && !t.sent_to_register_at,
                             true,
                         ),
                         ...target(t.id),
@@ -302,7 +331,7 @@ async function handoff() {
                     <small
                         >{{ t.zone }}
                         <GripVertical
-                            v-if="service"
+                             v-if="service && active(t)"
                             class="drag-grip" /><ArrowUpRight v-else :size="13"
                     /></small>
                     <div
@@ -314,7 +343,7 @@ async function handoff() {
                     </div>
                     <strong>Mesa {{ fmtTable(t.number) }}</strong
                     ><span class="table-sub"
-                        ><template v-if="t.visit_id"
+                        ><template v-if="!active(t)">{{ tableLabels[t.status] }}</template><template v-else-if="t.visit_id"
                             ><Link2
                                 v-if="tableNames(t.visit_id).includes('+')"
                                 :size="12"
@@ -332,7 +361,7 @@ async function handoff() {
                             signals.visits[t.visit_id].label
                         }}</span
                     >
-                    <span class="signals"
+                    <span v-if="active(t)" class="signals"
                         ><span
                             v-for="signal in tableSignals(
                                 t,
@@ -366,34 +395,42 @@ async function handoff() {
                     : undefined
             "
         />
-        <NewTable v-if="creating" @close="creating = false" />
+        <TableForm v-if="creating || editingTable" :table="editingTable || undefined" @close="creating = false; editingTable = null" />
+        <LifecycleDialog v-if="tableAction" :title="tableAction.title" :name="`Mesa ${fmtTable(tableAction.number)}`" :description="tableAction.description" :destructive="tableAction.status === 'delete'" :busy="busy || offline" @close="tableAction = null" @confirm="applyTableAction" />
         <Modal
-            v-if="table && !editing && !paymentBill && !splitting"
+            v-if="table && !editing && !paymentBill && !splitting && !editingTable && !tableAction"
             :title="
-                'Mesa ' +
-                (table.visit_id
+                 tablesLabel(table.visit_id
                     ? tableNames(table.visit_id)
                     : fmtTable(table.number))
             "
             :eyebrow="
                 table.zone +
                 ' · ' +
-                (table.visit_id ? 'Cuenta #' + table.visit_id : 'Mesa libre')
+                (table.visit_id ? 'Cuenta #' + table.visit_id : (tableLabels[table.status] || 'Mesa libre'))
             "
             @close="selected = null"
-            ><template v-if="!table.visit_id"
+            ><div v-if="admin" class="action-row mb-3 gap-2">
+                <Button variant="outline" size="sm" :disabled="busy || offline" @click="editingTable = { ...table }"><Pencil />Editar mesa {{ fmtTable(table.number) }}</Button>
+                <template v-if="!table.visit_id">
+                    <LifecycleActions :status="table.status" :disabled="busy || offline" @change="confirmTableAction" />
+                    <Button variant="ghost" size="sm" :disabled="busy || offline" @click="confirmTableAction('delete')"><Trash2 />Eliminar</Button>
+                </template>
+            </div>
+            <template v-if="!table.visit_id"
                 ><div class="empty">
                     <Armchair />
-                    <h3>Mesa disponible</h3>
-                    <p>
+                    <h3>{{ active(table) ? 'Mesa disponible' : `Mesa ${tableLabels[table.status].toLowerCase()}` }}</h3>
+                    <p v-if="active(table)">
                         {{ table.seats }} plazas. Abre la cuenta para empezar a
                         tomar pedidos.
                     </p>
+                    <p v-else>Reactívala para volver a tomar pedidos en esta mesa.</p>
                 </div>
                 <Button
-                    v-if="service"
+                     v-if="service && active(table)"
                     class="w-full"
-                    :disabled="busy"
+                     :disabled="busy || offline"
                     @click="open"
                     ><Plus />Abrir mesa</Button
                 ></template
@@ -450,7 +487,7 @@ async function handoff() {
                         >Unir</Button
                     >
                 </div>
-                <h3 class="subheading">Comandas de la mesa</h3>
+                <h3 class="subheading">Comandas de la cuenta</h3>
                 <div v-if="!tickets.length" class="empty">
                     La cuenta está abierta. Todavía no tiene comandas.
                 </div>
@@ -467,9 +504,9 @@ async function handoff() {
                     </div>
                     <p v-if="t.note" class="note">{{ t.note }}</p>
                     <small
-                        >Mesero: {{ t.waiter
+                         >Registró: {{ t.waiter
                         }}<template v-if="t.cook">
-                            · Cocina: {{ t.cook }}</template
+                             · Preparación: {{ t.cook }}</template
                         ></small
                     ><Button
                         v-if="service && t.status === 'pendiente'"
@@ -487,7 +524,7 @@ async function handoff() {
                                 'Entrega registrada',
                             )
                         "
-                        ><Check />Marcar servida</Button
+                         ><Check />Confirmar entrega</Button
                     >
                 </article>
                 <Button

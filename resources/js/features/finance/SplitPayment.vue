@@ -10,9 +10,11 @@ import {
     type PaymentMethod,
     type PaymentPart,
 } from "./payments";
-const props = defineProps<{ total: number }>(),
+const props = defineProps<{ total: number; initial?: PaymentPart[] }>(),
     model = defineModel<PaymentPart[]>({ required: true });
-const amounts = ref<Partial<Record<PaymentMethod, string>>>({});
+const amounts = ref<Partial<Record<PaymentMethod, string>>>(Object.fromEntries(
+    (props.initial ?? []).map((part) => [part.method, (part.amount / 100).toFixed(2)]),
+));
 const keys = Object.keys(paymentLabels) as PaymentMethod[];
 const parts = computed(() =>
     keys

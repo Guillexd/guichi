@@ -14,6 +14,7 @@ import {
 import Button from "../../components/ui/Button.vue";
 import { useWorkspace } from "../../shared/context";
 import { installGuichi, installPrompt } from "../../shared/pwa";
+import { roleLabels } from "../../shared/format";
 const { repos, demo } = useWorkspace();
 const email = ref(""),
     password = ref(""),
@@ -21,10 +22,10 @@ const email = ref(""),
     error = ref(""),
     busy = ref(false);
 const roles = [
-    ["mesero", "Mesero", Armchair],
-    ["cocina", "Cocina", ChefHat],
-    ["gerente", "Gerencia", BookOpen],
-    ["admin", "Administración", Layers3],
+    ["mesero", roleLabels.mesero, Armchair],
+    ["cocina", roleLabels.cocinero, ChefHat],
+    ["gerente", roleLabels.gerente, BookOpen],
+    ["admin", roleLabels.administrador, Layers3],
 ];
 async function login() {
     busy.value = true;
@@ -83,7 +84,7 @@ function choose(login) {
         <section class="login-main">
             <form @submit.prevent="login" class="login-form" :aria-busy="busy">
                 <div class="login-symbol"><UtensilsCrossed /></div>
-                <h2>Inicia tu turno</h2>
+                <h2>Inicia sesión</h2>
                 <p class="muted">Ingresa con tu cuenta del restaurante.</p>
                 <label
                     >Correo electrónico<input
@@ -117,7 +118,7 @@ function choose(login) {
                     <p v-if="error" class="error" role="alert">{{ error }}</p>
                 </Transition>
                 <Button :disabled="busy" class="w-full"
-                    >{{ busy ? "Entrando…" : "Entrar al sistema" }} <ArrowRight
+                     >{{ busy ? "Iniciando sesión…" : "Iniciar sesión" }} <ArrowRight
                 /></Button>
                 <Button v-if="installPrompt" variant="outline" type="button" class="w-full mt-2" @click="installGuichi">Instalar Guichi</Button>
                 <div v-if="demo" class="demo">

@@ -16,6 +16,7 @@ class SessionController extends Controller
         }
         $request->session()->regenerate();
         $request->session()->put('access_version', (int) $request->user()->access_version);
+        $request->session()->flash('just_signed_in', true);
 
         return ['ok' => true];
     }

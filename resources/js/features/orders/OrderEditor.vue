@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch } from "vue";
 import { Search, Plus, Minus, Send, ShoppingBag } from "lucide-vue-next";
-import { money } from "../../shared/format";
+import { money, tablesLabel } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
 import Modal from "../../components/Modal.vue";
 import Button from "../../components/ui/Button.vue";
@@ -101,12 +101,12 @@ async function save() {
     <Modal
         wide
         :title="initial ? 'Editar comanda #' + initial.id : 'Nueva comanda'"
-        :eyebrow="'Mesa ' + tableNames(visit) + ' · Carta de la casa'"
+        :eyebrow="`${tablesLabel(tableNames(visit))} · Carta de la casa`"
         @close="emit('close')"
          ><p v-if="stale" class="error">
             Esta comanda ha cambiado. Cierra el editor y revisa su estado.
          </p>
-        <p v-if="unavailableItems" class="error">Retira las porciones añadidas de los productos que ya no están disponibles.</p>
+        <p v-if="unavailableItems" class="error">Quita las porciones que agregaste de productos que ya no están disponibles.</p>
         <div class="search">
             <Search :size="17" /><input
                 v-model="search"

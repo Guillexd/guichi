@@ -9,6 +9,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ dismiss: [id: number]; "enable-sound": [] }>();
 const icons = { new: ChefHat, edited: Pencil, ready: BellRing, served: CheckCheck, bill: Receipt, salary: CalendarClock };
+const stations: Record<Kind, string> = { new: "Cocina", edited: "Cocina", ready: "Salón", served: "Salón", bill: "Caja", salary: "Equipo" };
 const feed = ref<HTMLElement | null>(null);
 watch(
     () => props.items[0]?.stamp,
@@ -44,7 +45,7 @@ watch(
                     <i class="call-radar" />
                 </span>
                 <div>
-                    <small>{{ alert.kind === 'salary' ? 'Equipo' : 'Aviso de servicio' }}</small>
+                    <small>{{ stations[alert.kind] }}</small>
                     <strong>{{ alert.label }}</strong>
                     <span>{{ alert.detail }}</span>
                     <button

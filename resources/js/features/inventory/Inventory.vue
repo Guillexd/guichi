@@ -52,6 +52,16 @@ function open(type, i) {
     };
     modal.value = type;
 }
+function canAdjustMovement(movement) {
+    return state.ingredients.some((ingredient) => ingredient.id === movement.ingredient_id && ingredient.status !== "archived");
+}
+function adjustMovement(movement) {
+    const ingredient = state.ingredients.find((item) => item.id === movement.ingredient_id);
+    if (!ingredient || !canAdjustMovement(movement)) return;
+    open("Ajustar stock", ingredient);
+    form.value.delta = "";
+    form.value.reason = `Corrección del movimiento #${movement.id}`;
+}
 function changeStatus(record, status, kind) {
     const descriptions = kind === "ingredient" ? {
         active: "El insumo se podrá usar nuevamente en las recetas de productos activos.",
@@ -248,10 +258,11 @@ async function save() {
                                 <th>Insumo</th>
                                 <th>Cambio</th>
                                 <th>Motivo / responsable</th>
+                                <th>Acciones</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="m in state.movements">
+                            <tr v-for="m in state.movements" :key="m.id">
                                 <td>{{ m.created_at }}</td>
                                 <td>{{ m.name }}</td>
                                 <td>
@@ -263,6 +274,7 @@ async function save() {
                                 <td>
                                     {{ m.reason }}<small>{{ m.actor }}</small>
                                 </td>
+                                <td><Button v-if="canAdjustMovement(m)" size="sm" variant="outline" :disabled="busy" @click="adjustMovement(m)"><SlidersHorizontal />Ajustar stock</Button></td>
                             </tr>
                         </tbody>
                     </table>

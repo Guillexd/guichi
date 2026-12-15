@@ -6,15 +6,15 @@ import { changedSections } from "../../resources/js/shared/sync.js";
 
 const pending = { id: 7, visit_id: 1, status: "pendiente", version: 1 };
 const station = {
-    mesero: { sounds: ["cocina"], labels: ["Lista para servir"] },
+    mesero: { sounds: ["cocina"], labels: ["Comanda lista para servir"] },
     cocinero: {
         sounds: ["entrada", "entrada"],
-        labels: ["Pedido actualizado", "Nueva comanda"],
+        labels: ["Comanda actualizada", "Nueva comanda"],
     },
     gerente: { sounds: [], labels: [] },
     administrador: {
         sounds: ["entrada", "entrada", "cocina"],
-        labels: ["Lista para servir", "Pedido actualizado", "Nueva comanda"],
+        labels: ["Comanda lista para servir", "Comanda actualizada", "Nueva comanda"],
     },
 };
 for (const [role, expected] of Object.entries(station)) {

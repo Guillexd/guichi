@@ -36,14 +36,19 @@ class Payroll
     }
 
     /** @return array{payments: list<array<string, mixed>>, has_more: bool} */
-    public function history(?int $employee, int $page): array
+    public function history(?int $employee, int $page, string $search = ''): array
     {
-        $entries = $this->entries()
+        $query = $this->entries()
             ->join('users as employee', 'employee.id', '=', 'c.employee_id')
             ->join('users as actor', 'actor.id', '=', 'c.user_id')
             ->leftJoin('salary_adjustments as a', 'a.entry_id', '=', 'c.id')
-            ->when($employee !== null, fn (Builder $query) => $query->where('c.employee_id', $employee))
-            ->orderByDesc('c.id')
+            ->when($employee !== null, fn (Builder $query) => $query->where('c.employee_id', $employee));
+        foreach (preg_split('/\s+/u', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+            $pattern = '%'.strtr($word, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+            $query->where(fn (Builder $query) => $query->whereRaw("employee.name LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereRaw("employee.email LIKE ? ESCAPE '!'", [$pattern]));
+        }
+        $entries = $query->orderByDesc('c.id')
             ->simplePaginate(20, ['c.id', 'employee.name as employee', 'actor.name as registered_by', 'c.amount', 'c.pay_date', 'c.created_at', 'c.shift_id', 'c.payment_method', 'a.gross_amount', 'a.discount_amount', 'a.scheduled_minutes', 'a.period_start', 'a.period_end', 'a.leaves'], 'page', $page);
         $parts = DB::table('payment_parts')->whereIn('entry_id', $entries->getCollection()->pluck('id'))
             ->orderBy('method')->get(['entry_id', 'method', 'amount'])->groupBy('entry_id');

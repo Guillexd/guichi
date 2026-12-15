@@ -27,6 +27,7 @@ declare global {
             today: string;
             timezone: string;
             demo: boolean;
+            justSignedIn: boolean;
         };
     }
 }
@@ -47,7 +48,7 @@ const repos = {
     staff: staffRepository(api),
     session: sessionRepository(request),
 };
-createApp(App)
+createApp(App, { justSignedIn: boot.justSignedIn })
     .provide(
         workspaceKey,
         createWorkspace({ boot, repos, subscribe, chime: createChime() }),

@@ -5,7 +5,7 @@ import Modal from "../../components/Modal.vue";
 import Button from "../../components/ui/Button.vue";
 import { money, time } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
-import { methods } from "./register";
+import { entryKindLabels, methods } from "./register";
 
 type Shift = {
     id: number;
@@ -149,7 +149,7 @@ async function inspect(shift: Shift) {
                     <tr v-for="e in detail.entries" :key="e.id">
                         <td>{{ time(e.created_at) }}</td>
                         <td>{{ e.description }}</td>
-                        <td class="capitalize">{{ e.kind }}</td>
+                        <td>{{ entryKindLabels[e.kind as keyof typeof entryKindLabels] || e.kind }}</td>
                         <td>
                             <template v-if="e.payments?.length"
                                 ><small

@@ -1,9 +1,7 @@
+export const canClaim = (ticket) => ["pendiente", "preparando"].includes(ticket.status) && !ticket.cook_id;
+
 export function actionFor(ticket, target, actor) {
-    if (
-        ["pendiente", "preparando"].includes(ticket.status) &&
-        target === "preparando" &&
-        !ticket.cook_id
-    )
+    if (target === "preparando" && canClaim(ticket))
         return "claim";
     if (
         ticket.status === "preparando" &&

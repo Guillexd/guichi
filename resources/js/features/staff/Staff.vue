@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from "vue";
-import { Plus, CalendarClock, Banknote, Check, Pencil } from "lucide-vue-next";
-import { money } from "../../shared/format";
+import { Plus, CalendarClock, Banknote, Check, Pencil, Search } from "lucide-vue-next";
+import { money, roleLabels } from "../../shared/format";
 import { useWorkspace } from "../../shared/context";
 import Modal from "../../components/Modal.vue";
 import Button from "../../components/ui/Button.vue";
@@ -17,15 +17,27 @@ const payrollToday = computed(() => state.payroll?.today ?? today);
 const historyEmployee = ref("");
 const lastPayment = ref(null);
 const confirmation = ref(null);
+const editingLeave = ref(null);
 const employeeFilter = ref("current");
-const profiles = computed(() => state.employees.filter((p) => employeeFilter.value === "current" ? p.status !== "archived" : p.status === employeeFilter.value));
-const statuses = { active: "Activo", suspended: "Suspendido", archived: "Baja" };
+const search = ref("");
+const normalize = (value) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const words = computed(() => normalize(search.value).split(/\s+/).filter(Boolean));
+function matches(...values) {
+    if (!words.value.length) return true;
+    const text = normalize(values.join(" "));
+    return words.value.every((word) => text.includes(word));
+}
+const matchingEmployees = computed(() => state.employees.filter((p) => matches(p.name, p.email)));
+const profiles = computed(() => matchingEmployees.value.filter((p) => employeeFilter.value === "current" ? p.status !== "archived" : p.status === employeeFilter.value));
+const leaves = computed(() => state.leaves.filter((leave) => matches(leave.name, leave.reason)));
+const statuses = { active: "Activa", suspended: "Suspendida", archived: "De baja" };
 const actions = { active: "Reactivar", suspended: "Suspender", archived: "Dar de baja" };
 const tab = ref("Sueldos"),
     modal = ref(""),
     person = ref(null),
     form = ref({});
 function open(mode, p = null) {
+    editingLeave.value = null;
     modal.value = mode;
     person.value = p;
     form.value = {
@@ -40,6 +52,13 @@ function open(mode, p = null) {
         ends_at: today + "T17:00",
         reason: "",
     };
+}
+function editLeave(leave) {
+    open("Editar permiso", { id: leave.user_id, name: leave.name });
+    editingLeave.value = leave.id;
+    form.value.starts_at = leave.starts_at.slice(0, 16).replace(" ", "T");
+    form.value.ends_at = leave.ends_at.slice(0, 16).replace(" ", "T");
+    form.value.reason = leave.reason;
 }
 function confirmStatus(person, status) {
     const descriptions = {
@@ -67,16 +86,13 @@ async function save() {
                 due_on: f.due_on,
             });
     } else {
-        command = () =>
-            repos.staff.leave(person.value.id, {
-                starts_at: f.starts_at,
-                ends_at: f.ends_at,
-                reason: f.reason,
-            });
+        const data = { starts_at: f.starts_at, ends_at: f.ends_at, reason: f.reason };
+        command = () => editingLeave.value ? repos.staff.updateLeave(person.value.id, editingLeave.value, data) : repos.staff.leave(person.value.id, data);
     }
     if (await run(command, "Cambios guardados")) modal.value = "";
 }
 function viewHistory(employee = "") {
+    if (employee) search.value = "";
     historyEmployee.value = employee;
     tab.value = "Historial de pagos";
 }
@@ -115,6 +131,16 @@ function paid(result) {
                 {{ t }}
             </button>
         </div>
+        <div class="search mb-4">
+            <Search :size="17" aria-hidden="true" />
+            <input
+                v-model="search"
+                type="search"
+                maxlength="100"
+                :placeholder="tab === 'Tiempo libre' ? 'Buscar por nombre o motivo' : 'Buscar por nombre o correo'"
+                :aria-label="tab === 'Tiempo libre' ? 'Buscar permisos por nombre o motivo' : 'Buscar empleados por nombre o correo'"
+            />
+        </div>
         <div v-if="lastPayment && tab !== 'Historial de pagos'" class="payroll-banner payroll-confirmation">
             <p><strong><Check :size="16" />{{ lastPayment.amount === 0 ? 'Liquidado sin desembolso' : 'Pago registrado' }}: {{ lastPayment.name }} · {{ money(lastPayment.amount) }}</strong><br />
                 {{ lastPayment.next ? `Próximo vencimiento: ${payrollDate(lastPayment.next)}.` : 'No quedan vencimientos programados hasta la fecha de baja.' }}
@@ -127,7 +153,8 @@ function paid(result) {
         </div>
         <PayrollAgenda
             v-else-if="tab === 'Sueldos'"
-            :employees="state.employees"
+            :employees="matchingEmployees"
+            :searching="words.length > 0"
             :today="payrollToday"
             :shift-open="!!state.register?.shift"
             :busy="busy || offline"
@@ -137,7 +164,7 @@ function paid(result) {
             @employees="tab = 'Empleados'"
             @register="page = 'Caja'"
         />
-        <PayrollHistory v-else-if="tab === 'Historial de pagos'" v-model="historyEmployee" />
+        <PayrollHistory v-else-if="tab === 'Historial de pagos'" v-model="historyEmployee" :search="search.trim()" />
         <div v-else-if="tab === 'Empleados'">
             <p v-if="!admin" class="muted mb-3">La edición de cuentas y los cambios de acceso los realiza Administración.</p>
             <select v-model="employeeFilter" aria-label="Filtrar empleados por estado">
@@ -160,7 +187,7 @@ function paid(result) {
                     </div>
                     <div>
                         <h3>{{ p.name }}</h3>
-                        <small class="capitalize">{{ p.role }}</small>
+                        <small>{{ roleLabels[p.role] }}</small>
                     </div>
                 </div>
                 <p>{{ p.email }}</p>
@@ -206,7 +233,7 @@ function paid(result) {
                 </div>
             </article>
             </div>
-            <p v-else class="empty">No hay empleados con este estado.</p>
+            <p v-else class="empty">{{ words.length ? 'No hay empleados que coincidan con tu búsqueda y el estado seleccionado.' : 'No hay empleados con este estado.' }}</p>
         </div>
         <section v-else class="panel">
             <header class="panel-head">
@@ -215,7 +242,7 @@ function paid(result) {
                     <p class="muted">Últimos 100 registros</p>
                 </div>
             </header>
-            <div class="table-scroll">
+            <div v-if="leaves.length" class="table-scroll">
                 <table>
                     <thead>
                         <tr>
@@ -223,24 +250,21 @@ function paid(result) {
                             <th>Desde</th>
                             <th>Hasta</th>
                             <th>Motivo</th>
+                            <th>Acciones</th>
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-for="l in state.leaves" :key="l.id">
+                        <tr v-for="l in leaves" :key="l.id">
                             <td>{{ l.name }}</td>
                             <td>{{ l.starts_at.slice(0, 16) }}</td>
                             <td>{{ l.ends_at.slice(0, 16) }}</td>
                             <td>{{ l.reason }}</td>
+                            <td><Button size="sm" variant="outline" :disabled="busy || offline" @click="editLeave(l)"><Pencil />Editar permiso</Button></td>
                         </tr>
                     </tbody>
                 </table>
             </div>
-            <p
-                v-if="!state.leaves.length"
-                class="empty"
-            >
-                Sin registros por ahora.
-            </p>
+            <p v-else class="empty">{{ words.length ? 'No hay permisos que coincidan con tu búsqueda.' : 'Sin registros por ahora.' }}</p>
         </section>
         <LifecycleDialog
             v-if="confirmation"
@@ -260,7 +284,7 @@ function paid(result) {
         />
         <Modal
             v-if="modal"
-            :title="modal"
+            :title="modal === 'Tiempo libre' ? 'Registrar permiso' : modal"
             :eyebrow="person?.name || 'Administración'"
             @close="modal = ''"
             ><form @submit.prevent="save">
@@ -281,15 +305,8 @@ function paid(result) {
                             autocomplete="new-password" /></label
                     ><label
                          >Rol<select v-model="form.role" :disabled="person?.id === user.id">
-                            <option
-                                v-for="r in [
-                                    'mesero',
-                                    'cocinero',
-                                    'gerente',
-                                    'administrador',
-                                ]"
-                            >
-                                {{ r }}
+                             <option v-for="(label, role) in roleLabels" :key="role" :value="role">
+                                 {{ label }}
                             </option>
                         </select></label
                     ></template

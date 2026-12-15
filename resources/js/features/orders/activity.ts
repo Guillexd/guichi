@@ -2,9 +2,9 @@ type Ticket = { id: number; visit_id: number; status: string; version: number };
 export type ActivityKind = "new" | "edited" | "preparing" | "ready" | "served";
 export const activityLabels: Record<ActivityKind, string> = {
     new: "Nueva comanda",
-    edited: "Pedido actualizado",
+    edited: "Comanda actualizada",
     preparing: "En preparación",
-    ready: "Lista para servir",
+    ready: "Comanda lista para servir",
     served: "Entrega confirmada",
 };
 const byStatus: Record<string, ActivityKind> = {

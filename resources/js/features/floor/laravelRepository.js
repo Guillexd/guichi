@@ -17,4 +17,7 @@ export const diningRepository = (api) => ({
     sendToRegister: (visit, total) =>
         api(`visits/${visit}/register`, "POST", { total }),
     add: (table) => api("tables", "POST", table),
+    update: (id, data) => api(`tables/${id}`, "PUT", data),
+    setStatus: (id, status) => api(`tables/${id}/status`, "PATCH", { status }),
+    remove: (id) => api(`tables/${id}`, "DELETE"),
 });

@@ -12,9 +12,9 @@ import {
     VolumeX,
 } from "lucide-vue-next";
 import { useWorkspace } from "../../shared/context";
-import { time, statusText } from "../../shared/format";
+import { time, statusText, tablesLabel } from "../../shared/format";
 import { useTransfer } from "../../shared/useTransfer";
-import { actionFor, moveTicket } from "./service";
+import { actionFor, canClaim, moveTicket } from "./service";
 import Button from "../../components/ui/Button.vue";
 import ProductIcon from "../../components/ProductIcon.vue";
 import TransferPreview from "../../components/TransferPreview.vue";
@@ -23,6 +23,7 @@ const {
     state,
     user,
     busy,
+    offline,
     run,
     repos,
     tableNames,
@@ -37,11 +38,15 @@ const move = (ticket, to) =>
     run(
         () => moveTicket(repos.kitchen, ticket, to, user.id),
         to === "lista"
-            ? "El salón ya puede servir la comanda"
-            : "Comanda asignada a ti",
+            ? "Comanda lista. Se avisó a Salón para servirla."
+            : "Comanda a tu cargo",
     );
+const release = (ticket) => run(
+    () => repos.kitchen.advance(ticket.id, "release", ticket.version),
+    "Comanda disponible para que alguien más continúe la preparación",
+);
 const { source, target, hovered, dragged, preview } = useTransfer(
-    (t, to) => !busy.value && !!actionFor(t, to, user.id),
+    (t, to) => !busy.value && !offline.value && !!actionFor(t, to, user.id),
     move,
 );
 const filter = ref("Todas");
@@ -50,10 +55,11 @@ const columns = [
     ["preparando", "En preparación", Flame],
     ["lista", "Para entregar", BellRing],
 ];
+const available = computed(() => state.tickets.filter(canClaim));
 const visible = computed(() =>
-    state.tickets.filter(
-        (t) => filter.value === "Todas" || t.cook_id === user.id || (t.status === "preparando" && !t.cook_id),
-    ),
+    filter.value === "Disponibles" ? available.value
+        : filter.value === "Mis comandas" ? state.tickets.filter((t) => t.cook_id === user.id)
+        : state.tickets,
 );
 </script>
 <template>
@@ -62,8 +68,7 @@ const visible = computed(() =>
             <div>
                 <h1>Comandas<span>.</span></h1>
                 <p>
-                    Arrastra la comanda a la siguiente columna o usa su botón.
-                    Puedes sujetarla por el encabezado o por la lista de platos.
+                    Elige una comanda disponible y pulsa «Tomar comanda». Cada cocinero trabaja con su propia cuenta y puede tomar comandas distintas.
                 </p>
             </div>
             <Button variant="outline" :aria-pressed="sound" @click="toggleSound"
@@ -72,13 +77,16 @@ const visible = computed(() =>
                 }}</Button
             >
         </div>
-        <div class="chips">
+        <div class="chips" role="group" aria-label="Filtrar comandas">
             <button
-                v-for="f in ['Todas', 'Mis comandas']"
+                v-for="f in ['Todas', 'Disponibles', 'Mis comandas']"
+                :key="f"
+                type="button"
+                :aria-pressed="f === filter"
                 :class="{ on: f === filter }"
                 @click="filter = f"
             >
-                {{ f }}
+                {{ f }}{{ f === 'Disponibles' ? ` (${available.length})` : '' }}
             </button>
         </div>
         <div class="kanban">
@@ -118,8 +126,8 @@ const visible = computed(() =>
                         v-bind="
                             source(
                                 t,
-                                !busy &&
-                                    (status === 'pendiente' ||
+                                 !busy && !offline &&
+                                     (canClaim(t) ||
                                         (status === 'preparando' &&
                                             t.cook_id === user.id)),
                             )
@@ -132,14 +140,14 @@ const visible = computed(() =>
                         <h2>
                             <GripVertical
                                 v-if="
-                                    status === 'pendiente' ||
+                                     canClaim(t) ||
                                     (status === 'preparando' &&
                                         t.cook_id === user.id)
                                 "
                                 class="drag-grip"
                                 aria-label="Asa para arrastrar"
                             />
-                            Mesa {{ tableNames(t.visit_id) }}
+                            {{ tablesLabel(tableNames(t.visit_id)) }}
                         </h2>
                         <span
                             v-if="signals.tickets[t.id]"
@@ -153,22 +161,23 @@ const visible = computed(() =>
                         <p v-if="t.note" class="note">Nota: {{ t.note }}</p>
                         <small
                             ><UserRound :size="13" />
-                            {{ t.cook || "Sin asignar" }} · Mesero:
+                             Preparación: {{ t.cook_id === user.id ? 'a tu cargo' : t.cook || 'sin asignar' }} · Registró:
                             {{ t.waiter }}</small
                         ><Button
-                             v-if="status === 'pendiente' || (status === 'preparando' && !t.cook_id)"
-                            :disabled="busy"
+                              v-if="canClaim(t)"
+                             :disabled="busy || offline"
                             class="w-full"
                             @click="move(t, 'preparando')"
                              ><Hand />{{ status === 'pendiente' ? 'Tomar comanda' : 'Continuar preparación' }}</Button
-                        ><Button
+                         ><div
                             v-else-if="
                                 status === 'preparando' && t.cook_id === user.id
                             "
-                            class="w-full"
-                            :disabled="busy"
-                            @click="move(t, 'lista')"
-                            ><Check />Marcar lista</Button
+                             class="action-row gap-2"
+                         >
+                             <Button :disabled="busy || offline" @click="move(t, 'lista')"><Check />Marcar lista</Button>
+                             <Button variant="outline" :disabled="busy || offline" @click="release(t)">Dejar disponible</Button>
+                         </div
                         ><span v-else class="pill" :class="status">{{
                             statusText[status]
                         }}</span>
@@ -190,7 +199,7 @@ const visible = computed(() =>
                     v-service-pulse="e"
                     class="delivered-slip"
                 >
-                    <Check :size="16" /> Mesa {{ e.tables }} · Comanda #{{
+                    <Check :size="16" /> {{ tablesLabel(e.tables) }} · Comanda #{{
                         e.id
                     }}
                     entregada

@@ -30,12 +30,34 @@ class ServiceController extends Controller
         return new BoardResource($snapshot);
     }
 
-    public function addTable(Request $request): DiningTableResource
+    public function saveTable(Request $request, ?int $table = null): DiningTableResource
     {
-        $data = $request->validate(['number' => 'required|integer|between:1,9999|unique:restaurant_tables', 'seats' => 'required|integer|between:1,100', 'zone' => 'required|string|max:60']);
-        $id = DB::table('restaurant_tables')->insertGetId($data);
+        $unique = Rule::unique('restaurant_tables', 'number');
+        $data = $request->validate([
+            'number' => ['required', 'integer', 'between:1,9999', $table === null ? $unique : $unique->ignore($table)],
+            'seats' => 'required|integer|between:1,100',
+            'zone' => 'required|string|max:60',
+        ]);
+        $id = $this->room->saveTable($table, $data);
 
-        return new DiningTableResource(DB::table('restaurant_tables')->find($id));
+        $row = DB::table('restaurant_tables as t')->leftJoin('visits as v', 'v.id', '=', 't.visit_id')->where('t.id', $id)->first(['t.*', 'v.sent_to_register_at']);
+
+        return new DiningTableResource($row);
+    }
+
+    public function tableStatus(Request $request, int $table): array
+    {
+        $data = $request->validate(['status' => 'required|in:active,suspended,archived']);
+        $this->room->changeTableStatus($table, $data['status']);
+
+        return ['ok' => true];
+    }
+
+    public function deleteTable(int $table): array
+    {
+        $this->room->removeTable($table);
+
+        return ['ok' => true];
     }
 
     public function open(Request $request): array
